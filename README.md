@@ -101,3 +101,21 @@ la notificación, el ajuste visual y la duración de batería en el dispositivo.
 - Interfaz temporal de evaluación; todavía no incluye adaptación,
   santuario, evolución, sincronización o estadísticas. Se requieren
   pruebas en el Galaxy Watch4 antes de integrar.
+
+### Corte B — 0.3-dev.2: Pomodoro adaptativo
+- Ventana móvil de tres focos completos productivos de igual duración,
+  posteriores a la última propuesta resuelta o edición manual. Tres
+  notas >= 8 y tres respuestas afirmativas permiten +5 min; dos notas
+  <= 5 permiten -5 min. Los límites son 10–90 min. Se conserva una
+  propuesta pendiente al cerrar o reiniciar; no modifica duración sin
+  consentimiento ni se repiten muestras tras resolverla.
+- Un bloque improductivo da paso a una elección explícita de saltar o
+  realizar el descanso. No se asigna una nota inventada. El resto de
+  preguntas permanece sin temporizador de cierre.
+- Codec de estado v2 lee v1 sin destruir registros y comienza la ventana
+  de adaptación con las futuras evaluaciones. Cursor local append-only;
+  no reordenar historial Wear al implementar sincronización.
+- Las pruebas físicas de todos los cortes se aplazan hasta integración
+  final por decisión de Franco. Mantener las pruebas automáticas en cada
+  cambio; main conserva v0.2. La interfaz provisional será reemplazada
+  en P3.

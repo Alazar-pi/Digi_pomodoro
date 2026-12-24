@@ -176,5 +176,99 @@ fun main() {
         val done = apply(resumed, Action.Refresh, time(53))
         check(done.stage == Stage.REST_EVALUATION && done.records.last().activeMs == 5 * MINUTE)
     }
+    // Exercise the exact user flow with a deterministic clock; no fabricated data enters real storage.
+    fun runBlock(initial: State, startMinute: Long, evaluation: Evaluation): State {
+        val s = if (initial.readyPhase == Phase.REST) {
+            val ready = if (initial.canSkipRest) apply(initial, Action.KeepRest, time(startMinute - 10)) else initial
+            val r = apply(ready, Action.Start, time(startMinute - 10))
+            val end = apply(r, Action.Refresh, time(startMinute))
+            apply(end, Action.RestActivity(Activity.WALK), time(startMinute))
+        } else initial
+        val f = apply(s, Action.Start, time(startMinute))
+        check(f.stage == Stage.FOCUS)
+        val end = apply(f, Action.Refresh, time(startMinute + s.settings.focusMinutes))
+        return apply(end, Action.Evaluate(evaluation), time(startMinute + s.settings.focusMinutes))
+    }
+    fun blocks(scores: List<Pair<Int, Boolean>>, initial: State = State()): State =
+        scores.foldIndexed(initial) { i, s, (score, more) ->
+            runBlock(s, 120L * i, Evaluation(Worked.YES, score, more))
+        }
+    test("three high scores and willingness propose +5; no silent changes") {
+        val first = blocks(listOf(8 to true, 9 to true))
+        check(first.adaptation.proposal == null)
+        val third = runBlock(first, 240, Evaluation(Worked.YES, 10, true))
+        val p = third.adaptation.proposal!!
+        check(p.fromMinutes == 25 && p.toMinutes == 30 && p.evidence.size == 3)
+        check(third.settings.focusMinutes == 25)
+        check(apply(third, Action.Start, time(266)) == third)
+        check(apply(third, Action.Configure(Settings(40, 5)), time(266)) == third)
+        val stored = SnapshotCodec.decode(SnapshotCodec.encode(third))
+        check(stored == third)
+        val yes = apply(stored, Action.ResolveProposal(true), time(266))
+        check(yes.settings.focusMinutes == 30 && yes.adaptation.proposal == null)
+        check(yes.adaptation.afterRecordCount == yes.records.size)
+    }
+    test("two low scores propose -5 regardless of continuation answer") {
+        val state = blocks(listOf(5 to true, 6 to false, 4 to true))
+        check(state.adaptation.proposal!!.toMinutes == 20)
+    }
+    test("mixed scores and one no continuation do not propose increase") {
+        check(blocks(listOf(10 to true, 8 to false, 9 to true)).adaptation.proposal == null)
+        check(blocks(listOf(5 to false, 6 to true, 9 to true)).adaptation.proposal == null)
+    }
+    test("rejected proposal consumes samples, duplicate event is harmless") {
+        val p = blocks(List(3) { 9 to true })
+        val e = event(p, Action.ResolveProposal(false))
+        val rejected = Reducer.apply(p, e, time(266)).state
+        check(rejected.settings.focusMinutes == 25)
+        check(Reducer.apply(rejected, e, time(266)).state == rejected)
+        val first = runBlock(rejected, 360, Evaluation(Worked.YES, 9, true))
+        val second = runBlock(first, 480, Evaluation(Worked.YES, 9, true))
+        check(first.adaptation.proposal == null && second.adaptation.proposal == null)
+        val third = runBlock(second, 600, Evaluation(Worked.YES, 9, true))
+        check(third.adaptation.proposal!!.evidence.none { it in p.adaptation.proposal!!.evidence })
+    }
+    test("duration bounds clamp; at boundary no useless proposal") {
+        check(blocks(List(3) { 9 to true }, State(settings = Settings(87, 5))).adaptation.proposal!!.toMinutes == 90)
+        check(blocks(List(3) { 9 to true }, State(settings = Settings(90, 5))).adaptation.proposal == null)
+        check(blocks(List(3) { 4 to false }, State(settings = Settings(12, 5))).adaptation.proposal!!.toMinutes == 10)
+        check(blocks(List(3) { 4 to false }, State(settings = Settings(10, 5))).adaptation.proposal == null)
+    }
+    test("manual change resets window and legacy or incomplete records are excluded") {
+        val before = blocks(List(2) { 9 to true })
+        val changed = apply(before, Action.Configure(Settings(25, 6)), time(146))
+        check(changed.adaptation.afterRecordCount == before.records.size)
+        val next = runBlock(changed, 240, Evaluation(Worked.YES, 9, true))
+        check(next.adaptation.proposal == null)
+        val two = blocks(List(2) { 9 to true })
+        val omitted = runBlock(two, 240, Evaluation(Worked.OMITTED))
+        val no = runBlock(omitted, 360, Evaluation(Worked.NO))
+        check(omitted.adaptation.proposal == null && no.adaptation.proposal == null)
+        val last = runBlock(no, 480, Evaluation(Worked.YES, 9, true))
+        check(last.adaptation.proposal!!.evidence.size == 3)
+    }
+    test("improductive support requires a durable choice before next phase") {
+        val rated = runBlock(State(), 0, Evaluation(Worked.NO))
+        check(rated.canSkipRest)
+        check(apply(rated, Action.Start, time(25)) == rated)
+        val recovered = SnapshotCodec.decode(SnapshotCodec.encode(rated))
+        val keep = apply(recovered, Action.KeepRest, time(25))
+        check(!keep.canSkipRest && keep.readyPhase == Phase.REST)
+        check(apply(keep, Action.Start, time(25)).stage == Stage.REST)
+    }
+    test("v1 snapshot migration preserves records and resets adaptation window") {
+        val old = blocks(List(2) { 9 to true })
+        val v2 = SnapshotCodec.encode(old)
+        // v1 has identical prefix, without the empty adaptation count and presence flag.
+        val v1 = v2.copyOf(v2.size - 5).also { it[7] = 1 }
+        val migrated = SnapshotCodec.decode(v1)
+        check(migrated == old.copy(adaptation = Adaptation(old.records.size)))
+        check(SnapshotCodec.decode(SnapshotCodec.encode(migrated)) == migrated)
+    }
+    test("delay of 60 minutes starts new journey without linking unrelated rest") {
+        val focus = runBlock(State(), 0, Evaluation(Worked.YES, 6, false))
+        val rest = apply(focus, Action.Start, time(85))
+        check(rest.active!!.journey != focus.journey && rest.active.previousFocus == null)
+    }
     println("PASSED: $passed core scenarios")
 }

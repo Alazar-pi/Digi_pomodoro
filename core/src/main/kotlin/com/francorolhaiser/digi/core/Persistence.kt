@@ -44,7 +44,7 @@ class TimerRepository(private val storage: SnapshotStorage, initial: () -> State
  * A storage adapter can use a single transactional row for the prototype, then migrate to tables. */
 object SnapshotCodec {
     private const val MAGIC = 0x44494749 // DIGI
-    private const val VERSION = 1
+    private const val VERSION = 2
     private const val MAX_ITEMS = 1_000_000
 
     fun encode(s: State): ByteArray {
@@ -62,6 +62,11 @@ object SnapshotCodec {
             out.writeLong(s.revision)
             out.optional(s.draft) { out.draft(it) }
             out.writeUTF(s.origin.name)
+            out.writeInt(s.adaptation.afterRecordCount)
+            out.optional(s.adaptation.proposal) {
+                out.writeInt(it.fromMinutes); out.writeInt(it.toMinutes)
+                it.evidence.forEach { id -> out.uuid(id) }
+            }
         }
         return bytes.toByteArray()
     }
@@ -70,7 +75,8 @@ object SnapshotCodec {
         try {
             DataInputStream(ByteArrayInputStream(bytes)).use { input ->
                 require(input.readInt() == MAGIC) { "Snapshot magic mismatch" }
-                require(input.readInt() == VERSION) { "Unsupported snapshot version; migration required" }
+                val version = input.readInt()
+                require(version in 1..VERSION) { "Unsupported snapshot version; migration required" }
                 val stage = Stage.valueOf(input.readUTF()); val phase = Phase.valueOf(input.readUTF())
                 val settings = Settings(input.readInt(), input.readInt())
                 val active = input.optional { input.session() }
@@ -83,9 +89,12 @@ object SnapshotCodec {
                 val revision = input.readLong()
                 val draft = input.optional { input.draft() }
                 val origin = Origin.valueOf(input.readUTF())
+                val adaptation = if (version >= 2) Adaptation(input.count(), input.optional {
+                    FocusProposal(input.readInt(), input.readInt(), List(3) { input.uuid() })
+                }) else Adaptation(records.size) // do not retroactively use pre-adaptation samples
                 require(input.read() == -1) { "Unexpected snapshot data" }
                 return State(stage, phase, settings, active, pending, journey, previous, skip,
-                    closed, records, processed, revision, draft, origin)
+                    closed, records, processed, revision, draft, origin, adaptation)
             }
         } catch (error: Exception) {
             // Preserve the original bytes. The UI can show a recovery message rather than discard history.

@@ -66,10 +66,13 @@ data class State(
     val active: Session? = null, val pending: UUID? = null, val journey: UUID? = null,
     val previousFocus: UUID? = null, val canSkipRest: Boolean = false, val closedWallMs: Long? = null,
     val records: List<Record> = emptyList(), val processed: Set<UUID> = emptySet(), val revision: Long = 0,
-    val draft: EvaluationDraft? = null, val origin: Origin = Origin.WEAR
+    val draft: EvaluationDraft? = null, val origin: Origin = Origin.WEAR,
+    val adaptation: Adaptation = Adaptation()
 ) {
     init {
         require(revision >= 0)
+        require(adaptation.afterRecordCount in 0..records.size)
+        require(adaptation.proposal == null || (stage == Stage.READY && readyPhase == Phase.REST && !canSkipRest))
         require((stage in setOf(Stage.FOCUS, Stage.REST, Stage.PAUSED_FOCUS, Stage.PAUSED_REST)) == (active != null))
         require((stage in setOf(Stage.EVALUATION, Stage.REST_EVALUATION)) == (pending != null))
         require(draft == null || stage == Stage.EVALUATION)
@@ -99,6 +102,8 @@ sealed interface Action {
     data class Evaluate(val value: Evaluation) : Action
     data class RestActivity(val value: Activity?) : Action
     data object SkipRest : Action
+    data object KeepRest : Action
+    data class ResolveProposal(val accept: Boolean) : Action
     data class Configure(val value: Settings) : Action
 }
 /** Revision applies to UI commands, while Refresh can be replayed by alarms on any revision. */
@@ -113,7 +118,7 @@ object Reducer {
         // Expiry takes priority. Never apply a stale gesture to another phase.
         if (!expired && (event.expectedRevision == old.revision || event.action == Action.Refresh)) {
             s = when (val a = event.action) {
-                Action.Start -> if (s.stage == Stage.READY) start(s, event.id, now) else s
+                Action.Start -> if (s.stage == Stage.READY && s.adaptation.proposal == null && !s.canSkipRest) start(s, event.id, now) else s
                 Action.Pause -> if (s.running) {
                     val x = s.active!!
                     s.copy(stage = if (x.phase == Phase.FOCUS) Stage.PAUSED_FOCUS else Stage.PAUSED_REST,
@@ -142,9 +147,11 @@ object Reducer {
                 is Action.SaveDraft -> if (s.stage == Stage.EVALUATION) s.copy(draft = a.value) else s
                 is Action.Evaluate -> if (s.stage == Stage.EVALUATION) {
                     val id = s.pending!!
-                    s.copy(stage = Stage.READY, readyPhase = Phase.REST, pending = null,
+                    val evaluated = s.copy(stage = Stage.READY, readyPhase = Phase.REST, pending = null,
                         previousFocus = id, canSkipRest = a.value.worked == Worked.NO, draft = null,
                         records = s.records.map { if (it.id == id) it.copy(evaluation = a.value, revision = it.revision + 1) else it })
+                    if (evaluated.records.lastOrNull { it.id == id }?.validFocus == true)
+                        evaluated.copy(adaptation = AdaptivePomodoro.consider(evaluated)) else evaluated
                 } else s
                 is Action.RestActivity -> if (s.stage == Stage.REST_EVALUATION) {
                     val id = s.pending!!
@@ -156,7 +163,14 @@ object Reducer {
                     s.copy(readyPhase = Phase.FOCUS, canSkipRest = false, previousFocus = null,
                         closedWallMs = now.wallMs, journey = x.journey, records = s.records + record(x, now, Status.SKIPPED, 0))
                 } else s
-                is Action.Configure -> if (s.stage == Stage.READY) s.copy(settings = a.value) else s
+                Action.KeepRest -> if (s.stage == Stage.READY && s.canSkipRest) s.copy(canSkipRest = false) else s
+                is Action.ResolveProposal -> if (s.stage == Stage.READY && s.adaptation.proposal != null) {
+                    val proposal = s.adaptation.proposal
+                    s.copy(settings = if (a.accept) s.settings.copy(focusMinutes = proposal.toMinutes) else s.settings,
+                        adaptation = Adaptation(s.records.size))
+                } else s
+                is Action.Configure -> if (s.stage == Stage.READY && s.adaptation.proposal == null && !s.canSkipRest && s.settings != a.value)
+                    s.copy(settings = a.value, adaptation = Adaptation(s.records.size)) else s
             }
         }
         // No-op refresh is not journaled: avoids one disk write per display tick.
@@ -170,7 +184,7 @@ object Reducer {
         val journey = if (newJourney) id else s.journey!!
         val duration = s.settings.duration(phase)
         return Session(id, journey, phase, duration, now.wallMs, now.zone, now.localDate,
-            if (phase == Phase.REST) s.previousFocus else null, duration, now, s.origin)
+            if (phase == Phase.REST && !newJourney) s.previousFocus else null, duration, now, s.origin)
     }
     private fun start(s: State, id: UUID, now: Sample): State {
         val x = session(s, id, now, s.readyPhase)

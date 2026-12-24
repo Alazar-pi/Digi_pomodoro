@@ -155,6 +155,8 @@ class MainActivity : Activity() {
     private fun showState() {
         if (evaluation) {
             if (screen != "evaluate" || renderedRevision != state.revision) evaluationScreen()
+        } else if (state.adaptation.proposal != null || state.canSkipRest) {
+            if (screen != "decision" || renderedRevision != state.revision) decisionScreen()
         } else if (screen == "settings" && state.stage == Stage.READY) {
             // Do not overwrite user edits while they are in the settings screen.
         } else {
@@ -266,6 +268,33 @@ class MainActivity : Activity() {
         }
         setContentView(root)
     }
+    /** Decisions are durable, do not auto-dismiss and must be resolved before the next phase. */
+    private fun decisionScreen() {
+        screen = "decision"
+        renderedRevision = state.revision
+        val revision = state.revision
+        root = RoundPanel(this, false)
+        val creature = DigiSprite(this)
+        creature.update(spritePhase, Mode.READY)
+        root.place(creature, .39f, .08f, .22f, .18f)
+        val proposal = state.adaptation.proposal
+        if (proposal != null) {
+            val title = if (proposal.toMinutes > proposal.fromMinutes) "¡Vas muy bien!" else "Vamos paso a paso"
+            root.place(label(title, 17, WHITE, true), .15f, .26f, .70f, .11f)
+            root.place(label("¿Ajustamos el foco?", 14), .14f, .39f, .72f, .10f)
+            root.place(label("${proposal.fromMinutes} → ${proposal.toMinutes} min", 20, MINT, true), .18f, .50f, .64f, .13f)
+            root.place(button("Aceptar", 13, true) { commit(Action.ResolveProposal(true), revision) }, .12f, .68f, .37f, .15f)
+            root.place(button("Mantener", 13) { commit(Action.ResolveProposal(false), revision) }, .51f, .68f, .37f, .15f)
+        } else {
+            root.place(label("No te preocupes", 17, WHITE, true), .15f, .27f, .70f, .12f)
+            root.place(label("El siguiente puede ir mejor.", 13), .12f, .40f, .76f, .10f)
+            root.place(label("¿Saltar el descanso?", 15), .14f, .52f, .72f, .11f)
+            root.place(button("Saltar", 13) { commit(Action.SkipRest, revision) }, .14f, .68f, .35f, .15f)
+            root.place(button("Descansar", 13, true) { commit(Action.KeepRest, revision) }, .51f, .68f, .35f, .15f)
+        }
+        setContentView(root)
+    }
+
     private fun chooseActivity() {
         val values = arrayOf(RestActivity.SWEEP, RestActivity.TIDY, RestActivity.SLEEP, RestActivity.PHONE,
             RestActivity.WHATSAPP, RestActivity.TIKTOK, RestActivity.WALK, RestActivity.OTHER)
@@ -276,7 +305,7 @@ class MainActivity : Activity() {
         }.setNegativeButton("Volver", null).show()
     }
     private fun openSettings() {
-        if (state.stage != Stage.READY) return
+        if (state.stage != Stage.READY || state.adaptation.proposal != null || state.canSkipRest) return
         screen = "settings"
         draftFocus = state.settings.focusMinutes; draftRest = state.settings.restMinutes
         root = RoundPanel(this, false)
