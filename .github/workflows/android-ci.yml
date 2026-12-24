@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   wear-baseline:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -23,7 +23,18 @@ jobs:
           distribution: temurin
           java-version: "17"
       - name: Android SDK
-        run: sdkmanager "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0"
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          test -d "$sdk"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          if [[ ! -f "$sdk/platforms/android-35/android.jar" || ! -d "$sdk/build-tools/34.0.0" || ! -d "$sdk/build-tools/35.0.0" ]]; then
+            manager="$(find "$sdk/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)"
+            test -x "$manager"
+            "$manager" --sdk_root="$sdk" "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0"
+          fi
+          test -f "$sdk/platforms/android-35/android.jar"
       - uses: gradle/actions/setup-gradle@v4
       - name: Unit tests and test build
         run: ./gradlew --no-daemon :core:test :app:testDebugUnitTest :app:assembleDebug
