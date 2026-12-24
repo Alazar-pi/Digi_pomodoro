@@ -6,8 +6,8 @@ android {
         applicationId = "com.francorolhaiser.digipomodoro"
         minSdk = 28
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.2"
+        versionCode = 3
+        versionName = "0.3-dev.1"
     }
     // The installed beta's signing key stays outside version control.
     val betaKey = providers.environmentVariable("DIGI_KEYSTORE_PATH").orNull
@@ -26,4 +26,4 @@ android {
     kotlinOptions { jvmTarget = "1.8" }
 }
 
-dependencies { testImplementation("junit:junit:4.13.2") }
+dependencies { implementation(project(":core")); testImplementation("junit:junit:4.13.2") }

@@ -152,5 +152,29 @@ fun main() {
         check(runCatching { SnapshotCodec.decode(wrong) }.isFailure)
         check(runCatching { SnapshotCodec.decode(byteArrayOf(1,2,3)) }.isFailure)
     }
+    test("legacy import preserves timer without manufacturing statistical history") {
+        val old = LegacyTimer(Phase.FOCUS, true, false, 5, 5, 3 * MINUTE)
+        val migrated = importLegacyTimer(old, at, UUID(1, 1))
+        check(migrated.settings.focusMinutes == 10 && migrated.active!!.plannedMs == 5 * MINUTE)
+        check(migrated.remaining(at) == 3 * MINUTE && migrated.records.isEmpty())
+        val done = apply(migrated, Action.Refresh, time(3))
+        check(done.records.single().legacyImported)
+        val rated = apply(done, Action.Evaluate(Evaluation(Worked.YES, 9, true)), time(3))
+        check(!rated.records.single().validFocus)
+        check(SnapshotCodec.decode(SnapshotCodec.encode(rated)) == rated)
+        check(importLegacyTimer(old.copy(running = false, paused = true), at, UUID(1, 2)).remaining(time(90)) == 3 * MINUTE)
+    }
+    test("rest pause and stale revision cannot modify the next phase") {
+        val focus = focusDone()
+        val ready = apply(focus, Action.Evaluate(Evaluation(Worked.YES, 8, true)), time(25))
+        val rest = apply(ready, Action.Start, time(25))
+        val paused = apply(rest, Action.Pause, time(27))
+        check(paused.stage == Stage.PAUSED_REST && paused.remaining(time(50)) == 3 * MINUTE)
+        val stale = Event(UUID(2, 0), rest.revision, Action.Finish(false))
+        check(Reducer.apply(paused, stale, time(50)).state == paused)
+        val resumed = apply(paused, Action.Resume, time(50))
+        val done = apply(resumed, Action.Refresh, time(53))
+        check(done.stage == Stage.REST_EVALUATION && done.records.last().activeMs == 5 * MINUTE)
+    }
     println("PASSED: $passed core scenarios")
 }

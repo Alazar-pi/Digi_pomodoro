@@ -20,12 +20,13 @@ interface SnapshotStorage {
 
 /** Storage writes precede publication and completion effects. One repository per local database. */
 class TimerRepository(private val storage: SnapshotStorage, initial: () -> State = { State() }) {
-    private val current = MutableStateFlow(storage.read()?.let(SnapshotCodec::decode) ?: initial())
+    private val stored = storage.read()
+    private val current = MutableStateFlow(stored?.let(SnapshotCodec::decode) ?: initial())
     val state: StateFlow<State> = current.asStateFlow()
 
     init {
         // A migration/default state is committed before exposing a usable repository.
-        if (storage.read() == null) storage.replace(SnapshotCodec.encode(current.value))
+        if (stored == null) storage.replace(SnapshotCodec.encode(current.value))
     }
 
     @Synchronized
@@ -110,10 +111,10 @@ object SnapshotCodec {
     private fun DataOutputStream.session(s: Session) {
         uuid(s.id); uuid(s.journey); writeUTF(s.phase.name); writeLong(s.plannedMs)
         writeLong(s.startedWallMs); writeUTF(s.zone); writeUTF(s.localDate); uuidOrNull(s.previousFocus)
-        writeLong(s.remainingMs); sample(s.checkpoint); writeUTF(s.origin.name)
+        writeLong(s.remainingMs); sample(s.checkpoint); writeUTF(s.origin.name); writeBoolean(s.legacyImported)
     }
     private fun DataInputStream.session() = Session(uuid(), uuid(), Phase.valueOf(readUTF()), readLong(),
-        readLong(), readUTF(), readUTF(), uuidOrNull(), readLong(), sample(), Origin.valueOf(readUTF()))
+        readLong(), readUTF(), readUTF(), uuidOrNull(), readLong(), sample(), Origin.valueOf(readUTF()), readBoolean())
     private fun DataOutputStream.evaluation(e: Evaluation) {
         writeUTF(e.worked.name); optional(e.score) { writeInt(it) }; optional(e.canContinue) { writeBoolean(it) }
     }
@@ -130,10 +131,10 @@ object SnapshotCodec {
         writeLong(r.startedWallMs); writeLong(r.endedWallMs); writeUTF(r.zone); writeUTF(r.localDate)
         uuidOrNull(r.previousFocus); writeUTF(r.status.name); optional(r.evaluation) { evaluation(it) }
         optional(r.activity) { writeUTF(it.name) }; writeBoolean(r.restAnswered); uuidOrNull(r.nextFocus)
-        writeUTF(r.origin.name); writeLong(r.revision)
+        writeUTF(r.origin.name); writeLong(r.revision); writeBoolean(r.legacyImported)
     }
     private fun DataInputStream.record() = Record(uuid(), uuid(), Phase.valueOf(readUTF()), readLong(), readLong(),
         readLong(), readLong(), readUTF(), readUTF(), uuidOrNull(), Status.valueOf(readUTF()),
         optional { evaluation() }, optional { Activity.valueOf(readUTF()) }, readBoolean(), uuidOrNull(),
-        Origin.valueOf(readUTF()), readLong())
+        Origin.valueOf(readUTF()), readLong(), readBoolean())
 }

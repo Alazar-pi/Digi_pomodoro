@@ -87,3 +87,17 @@ la notificación, el ajuste visual y la duración de batería en el dispositivo.
   https://chatgpt.com/space/page_c66ecf9ecafc8191a9f9921158f0f9ba
 - Este repositorio solo contendrá código y pruebas sintéticas; no historial
   personal de Pomodoros ni telemetría del usuario.
+
+### Corte de prueba P1 — 0.3-dev.1 (en desarrollo)
+- Módulo `core`: reducer determinista, recuperación, registro y borradores,
+  contrato transaccional y codec versionado. Wear usa un adaptador SQLite
+  con una fila atómica por agregado en lugar de Room para este corte,
+  evitando dependencias Android adicionales. Normalizar/migrar tablas
+  antes de escalar la analítica y el historial; no borrar la fila original.
+- La migración desde v0.2 preserva ajustes compatibles y sesión en curso,
+  sin crear un historial anterior inexistente. La sesión importada se
+  marca legacy y se excluye de análisis/evolución porque no tiene fecha
+  de inicio original fiable. El historial nuevo sí registra fecha y zona.
+- Interfaz temporal de evaluación; todavía no incluye adaptación,
+  santuario, evolución, sincronización o estadísticas. Se requieren
+  pruebas en el Galaxy Watch4 antes de integrar.

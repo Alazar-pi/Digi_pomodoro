@@ -24,7 +24,7 @@ data class Sample(val wallMs: Long, val elapsedMs: Long, val bootId: String?, va
 data class Session(
     val id: UUID, val journey: UUID, val phase: Phase, val plannedMs: Long,
     val startedWallMs: Long, val zone: String, val localDate: String, val previousFocus: UUID?,
-    val remainingMs: Long, val checkpoint: Sample, val origin: Origin = Origin.WEAR
+    val remainingMs: Long, val checkpoint: Sample, val origin: Origin = Origin.WEAR, val legacyImported: Boolean = false
 ) {
     init { require(plannedMs > 0 && remainingMs in 0..plannedMs) }
     val activeMs get() = plannedMs - remainingMs
@@ -47,7 +47,8 @@ data class Record(
     val startedWallMs: Long, val endedWallMs: Long, val zone: String, val localDate: String,
     val previousFocus: UUID?, val status: Status, val evaluation: Evaluation? = null,
     val activity: Activity? = null, val restAnswered: Boolean = false,
-    val nextFocus: UUID? = null, val origin: Origin = Origin.WEAR, val revision: Long = 0
+    val nextFocus: UUID? = null, val origin: Origin = Origin.WEAR, val revision: Long = 0,
+    val legacyImported: Boolean = false
 ) {
     init {
         require(activeMs in 0..plannedMs)
@@ -57,7 +58,7 @@ data class Record(
         require(nextFocus == null || phase == Phase.REST)
         require(revision >= 0)
     }
-    val validFocus get() = phase == Phase.FOCUS && status == Status.COMPLETE && evaluation?.worked == Worked.YES
+    val validFocus get() = phase == Phase.FOCUS && status == Status.COMPLETE && evaluation?.worked == Worked.YES && !legacyImported
 }
 /** Single immutable aggregate; snapshot and history are committed together. */
 data class State(
@@ -184,7 +185,7 @@ object Reducer {
     }
     private fun record(x: Session, now: Sample, status: Status, active: Long) = Record(
         x.id, x.journey, x.phase, x.plannedMs, active, x.startedWallMs, now.wallMs,
-        x.zone, x.localDate, x.previousFocus, status, origin = x.origin)
+        x.zone, x.localDate, x.previousFocus, status, origin = x.origin, legacyImported = x.legacyImported)
     private fun close(s: State, now: Sample, status: Status): State {
         val x = s.active!!
         val remaining = if (s.running) x.remaining(now) else x.remainingMs

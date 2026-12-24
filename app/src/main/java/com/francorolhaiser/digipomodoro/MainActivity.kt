@@ -2,6 +2,7 @@ package com.francorolhaiser.digipomodoro
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -27,6 +28,15 @@ import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
 import java.util.Locale
+import com.francorolhaiser.digi.core.Action
+import com.francorolhaiser.digi.core.Activity as RestActivity
+import com.francorolhaiser.digi.core.Evaluation
+import com.francorolhaiser.digi.core.EvaluationDraft
+import com.francorolhaiser.digi.core.Phase as CorePhase
+import com.francorolhaiser.digi.core.Settings as CoreSettings
+import com.francorolhaiser.digi.core.Stage
+import com.francorolhaiser.digi.core.State
+import com.francorolhaiser.digi.core.Worked
 import kotlin.math.ceil
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -45,30 +55,39 @@ class MainActivity : Activity() {
     private lateinit var timeLabel: TextView
     private lateinit var digi: DigiSprite
     private lateinit var start: Button
-    private lateinit var reset: Button
-    private lateinit var switch: Button
+    private lateinit var finish: Button
+    private lateinit var skip: Button
     private lateinit var settings: Button
     private lateinit var focusValue: TextView
     private lateinit var restValue: TextView
-    private var settingScreen = false
+    private var screen = ""
     private var draftFocus = 25
     private var draftRest = 5
-    private var state = TimerState()
-    private var renderedMode: Mode? = null
-    private var renderedPhase: Phase? = null
+    private var state = State()
+    private var renderedRevision = -1L
+    private val evaluation get() = state.stage == Stage.EVALUATION || state.stage == Stage.REST_EVALUATION
+    private val phase get() = state.active?.phase ?: when (state.stage) {
+        Stage.EVALUATION -> CorePhase.FOCUS
+        Stage.REST_EVALUATION -> CorePhase.REST
+        else -> state.readyPhase
+    }
+    private val spritePhase get() = if (phase == CorePhase.FOCUS) Phase.FOCUS else Phase.REST
+    private val spriteMode get() = if (state.running) Mode.RUNNING else if (state.paused) Mode.PAUSED else Mode.READY
 
     private val tick = object : Runnable {
         override fun run() {
-            state = TimerStore.reconcile(this@MainActivity)
-            if (!settingScreen) render()
+            if (screen == "error") return
+            try {
+                state = WearEngine.reconcile(this@MainActivity)
+                showState()
+            } catch (e: Exception) { showError(); return }
             handler.postDelayed(this, 250L)
         }
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         TimerStore.createChannel(this)
-        state = TimerStore.reconcile(this, reschedule = true)
-        mainScreen()
+        reload()
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
             !getPreferences(MODE_PRIVATE).getBoolean("notificationAsked", false)) {
@@ -78,23 +97,34 @@ class MainActivity : Activity() {
     }
     override fun onResume() {
         super.onResume()
-        state = TimerStore.reconcile(this, reschedule = true)
+        reload()
         handler.removeCallbacks(tick)
-        handler.post(tick)
+        if (screen != "error") handler.post(tick)
     }
     override fun onPause() {
         handler.removeCallbacks(tick)
         super.onPause()
     }
-    private fun color() = if (state.phase == Phase.FOCUS) MINT else BLUE
-
+    private fun reload() {
+        try { state = WearEngine.reconcile(this, reschedule = true); screen = ""; showState() }
+        catch (e: Exception) { showError() }
+    }
+    private fun showError() {
+        screen = "error"
+        root = RoundPanel(this, false)
+        root.place(label("No pude guardar", 18, WHITE, true), .15f, .24f, .7f, .16f)
+        root.place(label("Tus datos se conservan", 12, MUTED), .13f, .42f, .74f, .12f)
+        root.place(button("Reintentar", 14, true) {
+            reload()
+            if (screen != "error") { handler.removeCallbacks(tick); handler.post(tick) }
+        }, .20f, .60f, .60f, .16f)
+        setContentView(root)
+    }
+    private fun color() = if (phase == CorePhase.FOCUS) MINT else BLUE
     private fun label(value: String, textSize: Int, tint: Int = WHITE, bold: Boolean = false): TextView =
         TextView(this).apply {
-            text = value
-            setTextColor(tint)
-            gravity = Gravity.CENTER
-            includeFontPadding = false
-            setSingleLine(true)
+            text = value; setTextColor(tint); gravity = Gravity.CENTER
+            includeFontPadding = false; setSingleLine(true)
             setTypeface(Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL))
             setAutoSizeTextTypeUniformWithConfiguration(9, textSize, 1, TypedValue.COMPLEX_UNIT_SP)
         }
@@ -107,21 +137,33 @@ class MainActivity : Activity() {
             text = value; isAllCaps = false; gravity = Gravity.CENTER
             stateListAnimator = null
             minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
-            setPadding(0, 0, 0, 0); includeFontPadding = false
-            setSingleLine(true)
+            setPadding(0, 0, 0, 0); includeFontPadding = false; setSingleLine(true)
             setAutoSizeTextTypeUniformWithConfiguration(9, textSize, 1, TypedValue.COMPLEX_UNIT_SP)
             setTypeface(Typeface.create("sans-serif", Typeface.BOLD))
             setTextColor(if (primary) BG else WHITE)
             background = pill(if (primary) color() else PANEL)
             setOnClickListener { action() }
         }
-    private fun commit(s: TimerState) {
-        state = TimerStore.replace(this, s)
-        TimerStore.clearNotification(this)
-        render()
+    private fun commit(action: Action, revision: Long = state.revision) {
+        try {
+            val prior = state
+            state = WearEngine.dispatch(this, action, revision)
+            if (state.revision != prior.revision && !evaluation) TimerStore.clearNotification(this)
+            showState()
+        } catch (e: Exception) { showError() }
+    }
+    private fun showState() {
+        if (evaluation) {
+            if (screen != "evaluate" || renderedRevision != state.revision) evaluationScreen()
+        } else if (screen == "settings" && state.stage == Stage.READY) {
+            // Do not overwrite user edits while they are in the settings screen.
+        } else {
+            if (screen != "timer") mainScreen()
+            renderTimer()
+        }
     }
     private fun mainScreen() {
-        settingScreen = false
+        screen = "timer"
         root = RoundPanel(this, true)
         phaseLabel = label("", 13, MINT, true)
         root.place(phaseLabel, .26f, .08f, .48f, .115f)
@@ -133,96 +175,134 @@ class MainActivity : Activity() {
         timeLabel = label("25:00", 42, WHITE, true)
         root.place(timeLabel, .15f, .455f, .70f, .15f)
         start = button("Iniciar", 16, true) {
-            state = TimerStore.reconcile(this)
-            when (state.mode) {
-                Mode.RUNNING -> commit(state.pause(TimerStore.clock(this)))
-                else -> {
-                    commit(state.start(TimerStore.clock(this)))
-                    if (!TimerStore.exactAllowed(this)) {
-                        Toast.makeText(this, "Permite alarmas exactas para avisos puntuales", Toast.LENGTH_LONG).show()
-                        if (Build.VERSION.SDK_INT >= 31) runCatching {
-                            startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
-                        }
-                    }
-                }
+            val action = when { state.running -> Action.Pause; state.paused -> Action.Resume; else -> Action.Start }
+            commit(action)
+            if (state.running && !TimerStore.exactAllowed(this)) {
+                Toast.makeText(this, "Los avisos pueden retrasarse sin alarmas exactas", Toast.LENGTH_SHORT).show()
             }
         }
         root.place(start, .18f, .61f, .64f, .155f)
-        reset = button("↻", 20) { state = TimerStore.reconcile(this); commit(state.reset()) }
-        reset.contentDescription = "Reiniciar temporizador"
-        root.place(reset, .235f, .775f, .19f, .135f)
-        switch = button("Descanso", 12) { state = TimerStore.reconcile(this); commit(state.switchPhase()) }
-        root.place(switch, .445f, .775f, .32f, .135f)
+        finish = button("Terminar", 12) { confirmFinish() }
+        finish.contentDescription = "Terminar antes o cancelar"
+        root.place(finish, .20f, .775f, .29f, .135f)
+        skip = button("Saltar", 12) {
+            val revision = state.revision
+            AlertDialog.Builder(this).setTitle("¿Saltar el descanso?")
+                .setPositiveButton("Sí") { _, _ -> commit(Action.SkipRest, revision) }
+                .setNegativeButton("No", null).show()
+        }
+        root.place(skip, .51f, .775f, .29f, .135f)
         setContentView(root)
-        renderedMode = null; renderedPhase = null
-        render()
+        renderedRevision = -1L
     }
-    private fun render() {
-        if (settingScreen) return
-        val remaining = state.remaining(TimerStore.clock(this))
+    private fun confirmFinish() {
+        if (!state.running && !state.paused) return
+        val revision = state.revision
+        AlertDialog.Builder(this).setTitle("¿Finalizar la fase?")
+            .setItems(arrayOf("Terminar antes", "Cancelar fase", "Volver")) { _, index ->
+                if (index == 0) commit(Action.Finish(true), revision)
+                else if (index == 1) commit(Action.Finish(false), revision)
+            }.show()
+    }
+    private fun renderTimer() {
+        val remaining = state.remaining(WearEngine.clock(this))
+        val duration = state.active?.plannedMs ?: state.settings.duration(state.readyPhase)
         val sec = ceil(remaining / 1000.0).toInt()
-        val text = String.format(Locale.ROOT, "%02d:%02d", sec / 60, sec % 60)
-        if (timeLabel.text.toString() != text) timeLabel.text = text
-        digi.update(state.phase, state.mode)
+        timeLabel.text = String.format(Locale.ROOT, "%02d:%02d", sec / 60, sec % 60)
+        digi.update(spritePhase, spriteMode)
         root.tint = color()
-        root.fraction = (remaining.toDouble() / state.durationMs).toFloat().coerceIn(0f, 1f)
+        root.fraction = (remaining.toDouble() / duration).toFloat().coerceIn(0f, 1f)
         root.invalidate()
-        if (renderedMode == state.mode && renderedPhase == state.phase) return
-        renderedMode = state.mode; renderedPhase = state.phase
-        phaseLabel.text = if (state.phase == Phase.FOCUS) "FOCO" else "DESCANSO"
+        if (renderedRevision == state.revision) return
+        renderedRevision = state.revision
+        phaseLabel.text = if (phase == CorePhase.FOCUS) "FOCO" else "DESCANSO"
         phaseLabel.setTextColor(color())
         start.background = pill(color())
-        start.text = when (state.mode) {
-            Mode.READY -> "Iniciar"
-            Mode.RUNNING -> "Pausar"
-            Mode.PAUSED -> "Continuar"
+        start.text = if (state.running) "Pausar" else if (state.paused) "Continuar" else "Iniciar"
+        settings.isEnabled = state.stage == Stage.READY
+        finish.visibility = if (state.running || state.paused) View.VISIBLE else View.INVISIBLE
+        skip.visibility = if (state.canSkipRest) View.VISIBLE else View.INVISIBLE
+        settings.alpha = if (settings.isEnabled) 1f else .35f
+    }
+
+    /** Functional interim questions; the celestial transition, bubbles and typing effect are P3. */
+    private fun evaluationScreen() {
+        screen = "evaluate"
+        renderedRevision = state.revision
+        root = RoundPanel(this, false)
+        val creature = DigiSprite(this)
+        creature.update(spritePhase, Mode.READY)
+        root.place(creature, .39f, .08f, .22f, .18f)
+        if (state.stage == Stage.REST_EVALUATION) {
+            root.place(label("¿Cómo descansaste?", 16, WHITE, true), .12f, .27f, .76f, .15f)
+            root.place(button("Elegir actividad", 13, true) { chooseActivity() }, .17f, .48f, .66f, .16f)
+            root.place(button("Omitir", 13) { commit(Action.RestActivity(null)) }, .29f, .69f, .42f, .14f)
+        } else {
+            val draft = state.draft ?: EvaluationDraft()
+            when {
+                draft.worked != Worked.YES -> {
+                    root.place(label("¿Estuviste trabajando?", 16, WHITE, true), .11f, .27f, .78f, .15f)
+                    root.place(button("Sí", 14, true) { commit(Action.SaveDraft(EvaluationDraft(Worked.YES))) }, .15f, .48f, .33f, .16f)
+                    root.place(button("No", 14) { commit(Action.Evaluate(Evaluation(Worked.NO))) }, .52f, .48f, .33f, .16f)
+                    root.place(button("Omitir", 13) { commit(Action.Evaluate(Evaluation(Worked.OMITTED))) }, .28f, .69f, .44f, .14f)
+                }
+                draft.score == null -> {
+                    root.place(label("Concentración 1–10", 16, WHITE, true), .12f, .27f, .76f, .15f)
+                    for (i in 1..10) {
+                        val col = (i - 1) % 5; val row = (i - 1) / 5
+                        root.place(button(i.toString(), 15) {
+                            commit(Action.SaveDraft(draft.copy(score = i)))
+                        }, .12f + col * .154f, .44f + row * .15f, .14f, .13f)
+                    }
+                    root.place(button("Omitir", 12) { commit(Action.Evaluate(Evaluation(Worked.OMITTED))) }, .30f, .76f, .40f, .12f)
+                }
+                else -> {
+                    root.place(label("¿Podías continuar?", 16, WHITE, true), .12f, .27f, .76f, .15f)
+                    root.place(button("Sí", 14, true) { commit(Action.Evaluate(Evaluation(Worked.YES, draft.score, true))) }, .15f, .48f, .33f, .16f)
+                    root.place(button("No", 14) { commit(Action.Evaluate(Evaluation(Worked.YES, draft.score, false))) }, .52f, .48f, .33f, .16f)
+                    root.place(button("Omitir", 12) { commit(Action.Evaluate(Evaluation(Worked.OMITTED))) }, .28f, .69f, .44f, .14f)
+                }
+            }
         }
-        settings.isEnabled = state.mode == Mode.READY
-        reset.isEnabled = state.mode != Mode.READY
-        switch.isEnabled = state.mode == Mode.READY
-        for (b in listOf(settings, reset, switch)) b.alpha = if (b.isEnabled) 1f else .35f
-        switch.text = if (state.phase == Phase.FOCUS) "Descanso" else "Foco"
-        switch.contentDescription = if (state.phase == Phase.FOCUS) "Cambiar a descanso" else "Cambiar a foco"
+        setContentView(root)
+    }
+    private fun chooseActivity() {
+        val values = arrayOf(RestActivity.SWEEP, RestActivity.TIDY, RestActivity.SLEEP, RestActivity.PHONE,
+            RestActivity.WHATSAPP, RestActivity.TIKTOK, RestActivity.WALK, RestActivity.OTHER)
+        val labels = arrayOf("Barrer", "Ordenar", "Dormir", "Mirar el celular", "WhatsApp", "TikTok", "Caminar", "Otra")
+        val revision = state.revision
+        AlertDialog.Builder(this).setTitle("Actividad principal").setItems(labels) { _, i ->
+            commit(Action.RestActivity(values[i]), revision)
+        }.setNegativeButton("Volver", null).show()
     }
     private fun openSettings() {
-        if (state.mode != Mode.READY) return
-        settingScreen = true
-        draftFocus = state.focusMinutes
-        draftRest = state.restMinutes
+        if (state.stage != Stage.READY) return
+        screen = "settings"
+        draftFocus = state.settings.focusMinutes; draftRest = state.settings.restMinutes
         root = RoundPanel(this, false)
         root.place(label("Duraciones", 18, WHITE, true), .20f, .09f, .60f, .13f)
         root.place(label("FOCO · MIN", 11, MINT, true), .26f, .245f, .48f, .08f)
-        root.place(button("−", 21) { draftFocus = (draftFocus - 1).coerceAtLeast(1); updateDraft() }.apply {
-            contentDescription = "Reducir minutos de foco"
-        }, .15f, .33f, .21f, .16f)
+        root.place(button("−", 21) { draftFocus = (draftFocus - 1).coerceAtLeast(10); updateDraft() }, .15f, .33f, .21f, .16f)
         focusValue = label(draftFocus.toString(), 29, WHITE, true)
         root.place(focusValue, .38f, .32f, .24f, .18f)
-        root.place(button("+", 21) { draftFocus = (draftFocus + 1).coerceAtMost(90); updateDraft() }.apply {
-            contentDescription = "Aumentar minutos de foco"
-        }, .64f, .33f, .21f, .16f)
+        root.place(button("+", 21) { draftFocus = (draftFocus + 1).coerceAtMost(90); updateDraft() }, .64f, .33f, .21f, .16f)
         root.place(label("DESCANSO · MIN", 11, BLUE, true), .25f, .51f, .50f, .08f)
-        root.place(button("−", 21) { draftRest = (draftRest - 1).coerceAtLeast(1); updateDraft() }.apply {
-            contentDescription = "Reducir minutos de descanso"
-        }, .15f, .59f, .21f, .16f)
+        root.place(button("−", 21) { draftRest = (draftRest - 1).coerceAtLeast(1); updateDraft() }, .15f, .59f, .21f, .16f)
         restValue = label(draftRest.toString(), 29, WHITE, true)
         root.place(restValue, .38f, .58f, .24f, .18f)
-        root.place(button("+", 21) { draftRest = (draftRest + 1).coerceAtMost(30); updateDraft() }.apply {
-            contentDescription = "Aumentar minutos de descanso"
-        }, .64f, .59f, .21f, .16f)
+        root.place(button("+", 21) { draftRest = (draftRest + 1).coerceAtMost(30); updateDraft() }, .64f, .59f, .21f, .16f)
         root.place(button("Guardar", 14, true) {
-            state = TimerStore.replace(this, state.withDurations(draftFocus, draftRest))
-            mainScreen()
+            screen = ""
+            commit(Action.Configure(CoreSettings(draftFocus, draftRest)))
         }, .26f, .79f, .48f, .15f)
         setContentView(root)
         updateDraft()
     }
-    private fun updateDraft() {
-        focusValue.text = draftFocus.toString()
-        restValue.text = draftRest.toString()
-    }
+    private fun updateDraft() { focusValue.text = draftFocus.toString(); restValue.text = draftRest.toString() }
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        if (settingScreen) mainScreen() else super.onBackPressed()
+        if (screen == "settings") { screen = ""; showState() }
+        else super.onBackPressed()
     }
 }
 private class RoundPanel(context: Context, private val drawRing: Boolean) : ViewGroup(context) {
