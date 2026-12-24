@@ -45,6 +45,9 @@ import com.francorolhaiser.digi.core.Stage
 import com.francorolhaiser.digi.core.State
 import com.francorolhaiser.digi.core.Worked
 import com.francorolhaiser.digi.core.PetForm
+import com.francorolhaiser.digi.core.CommentSelector
+import com.francorolhaiser.digi.core.PoolCodec
+import java.time.LocalDate
 import kotlin.math.ceil
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -78,6 +81,7 @@ class MainActivity : Activity() {
     private var reduceMotion = false
     private var typing: Runnable? = null
     private var typedLabel: TextView? = null
+    private var commentDeadline=0L
     private var fullQuestion = ""
     private var overlay: AlertDialog? = null
     private lateinit var sync:WearSyncClient
@@ -127,6 +131,7 @@ class MainActivity : Activity() {
     override fun onPause() {
         handler.removeCallbacks(tick)
         finishTyping()
+        overlay?.dismiss();overlay=null
         if(::sync.isInitialized)sync.stop()
         super.onPause()
     }
@@ -136,6 +141,7 @@ class MainActivity : Activity() {
         if(!::sync.isInitialized || !syncPermitted())return
         val address=syncPrefs.getString("phone",null)?:return
         val now=SystemClock.elapsedRealtime()
+        WearSyncJob.schedule(this)
         if(force || lastSync==0L || now-lastSync>=60_000){
             lastSync=now;sync.trySync(address)
         }
@@ -228,6 +234,8 @@ class MainActivity : Activity() {
             if (screen != "evaluate" || renderedRevision != state.revision) evaluationScreen()
         } else if (state.adaptation.proposal != null || state.canSkipRest) {
             if (screen != "decision" || renderedRevision != state.revision) decisionScreen()
+        } else if (screen == "comment" && eligibleComment()) {
+            if(commentDeadline>0L && SystemClock.uptimeMillis()>=commentDeadline){screen="";showState()}
         } else if (screen == "settings" && state.stage == Stage.READY) {
             // Do not overwrite user edits while they are in the settings screen.
         } else {
@@ -285,10 +293,39 @@ class MainActivity : Activity() {
             }
         }
         // Digi's touch will be handled by the future comment pool, not the timer.
-        digi.setOnTouchListener { _, _ -> true } // P6: comments; no timer gestures on the creature.
+        digi.setOnClickListener { requestComment() }
         setContentView(root)
         if (returning && !reduceMotion) slideSprite(digi, enteringDialogue = false)
         renderedRevision = -1L
+    }
+    private fun eligibleComment()=state.stage in setOf(Stage.READY,Stage.REST,Stage.PAUSED_REST) &&
+        state.adaptation.proposal==null && !state.canSkipRest
+    private fun requestComment(){
+        if(screen!="timer" || !eligibleComment())return
+        val pool=runCatching{
+            val encoded=getSharedPreferences("digi_comments",MODE_PRIVATE).getString("pool",null)
+            if(encoded==null)emptyList() else PoolCodec.decode(android.util.Base64.decode(encoded,android.util.Base64.NO_WRAP))
+        }.getOrDefault(emptyList())
+        val message=CommentSelector.choose(pool,LocalDate.now())?:return
+        commentScreen(message)
+    }
+    private fun commentScreen(message:String){
+        screen="comment";commentDeadline=0L
+        root=RoundPanel(this,false)
+        val creature=DigiSprite(this);dialogueSprite=creature
+        root.place(creature,.20f,.10f,.25f,.25f)
+        creature.update(spritePhase,Mode.READY,DigiSprite.Mood.TALK,lookToward=1,reduceMotion=reduceMotion,pet=displayedPet())
+        val bubble=question(message,16).apply{maxLines=6;setAutoSizeTextTypeUniformWithConfiguration(10,16,1,TypedValue.COMPLEX_UNIT_SP)}
+        root.place(bubble,.13f,.35f,.74f,.40f)
+        fun tap(){
+            if(typedLabel!=null)finishTyping()
+            else {screen="";showState()}
+        }
+        bubble.setOnClickListener{tap()};creature.setOnClickListener{tap()}
+        root.setOnClickListener{tap()}
+        root.place(label("Toca para continuar",11,MUTED),.24f,.77f,.52f,.10f)
+        setContentView(root);if(reduceMotion)commentDeadline=SystemClock.uptimeMillis()+30_000
+        slideSprite(creature,true)
     }
     private fun revealTimer() {
         if (screen != "timer") return
@@ -325,6 +362,8 @@ class MainActivity : Activity() {
         }
         labels.add("Cambiar teléfono")
         actions.add { choosePhone() }
+        labels.add("Vista de prueba")
+        actions.add { previewSprites() }
         labels.add("Permisos de alarmas")
         actions.add {
             if (Build.VERSION.SDK_INT >= 31) runCatching {
@@ -333,6 +372,36 @@ class MainActivity : Activity() {
         }
         overlay = AlertDialog.Builder(this).setTitle("Digi").setItems(labels.toTypedArray()) { _, i -> actions[i]() }
             .setNegativeButton("Volver", null).show()
+    }
+    /** Isolated visual preview: does not change real evolution, time, records or settings. */
+    private fun previewSprites() {
+        val forms=PetForm.values()
+        val names=arrayOf("Capullo","Serafín","Ofanim","Querubín")
+        overlay=AlertDialog.Builder(this).setTitle("Vista de prueba").setItems(names){_,i->
+            val sample=DigiSprite(this)
+            val size=(resources.displayMetrics.density*144).toInt()
+            val layout=android.widget.FrameLayout(this).apply{
+                setBackgroundColor(BG);addView(sample,android.widget.FrameLayout.LayoutParams(size,size,Gravity.CENTER))
+            }
+            var index=0
+            val moods=DigiSprite.Mood.values()
+            sample.minimumHeight=size;layout.minimumHeight=size
+            val dialog=AlertDialog.Builder(this).setTitle(names[i]+" · sin guardar").setView(layout)
+                .setPositiveButton("Cambiar gesto",null).setNegativeButton("Cerrar",null).create()
+            val animation=object:Runnable{
+                override fun run(){
+                    if(!dialog.isShowing || !hasWindowFocus() && !sample.isShown)return
+                    sample.update(Phase.FOCUS,Mode.READY,moods[index],reduceMotion=reduceMotion,pet=forms[i])
+                    handler.postDelayed(this,200)
+                }
+            }
+            dialog.setOnShowListener{
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {index=(index+1)%moods.size}
+                handler.post(animation)
+            }
+            dialog.setOnDismissListener{handler.removeCallbacks(animation)}
+            overlay=dialog;dialog.show()
+        }.setNegativeButton("Volver",null).show()
     }
     private fun confirmFinish() {
         if (!state.running && !state.paused) return
@@ -365,7 +434,11 @@ class MainActivity : Activity() {
 
     private fun finishTyping() {
         typing?.let { handler.removeCallbacks(it) }; typing = null
-        typedLabel?.let { it.text = fullQuestion; it.setOnClickListener(null); it.isClickable = false }
+        typedLabel?.let {
+            it.text = fullQuestion
+            if(screen=="comment")commentDeadline=SystemClock.uptimeMillis()+30_000
+            else {it.setOnClickListener(null);it.isClickable=false}
+        }
         typedLabel = null
     }
     private fun question(value: String, size: Int = 16): TextView {
@@ -406,7 +479,7 @@ class MainActivity : Activity() {
     }
     private var dialogueSprite: DigiSprite? = null
     private fun animateDialogue() {
-        if (screen != "evaluate" && screen != "decision") return
+        if (screen != "evaluate" && screen != "decision" && screen != "comment") return
         val mood = if (SystemClock.uptimeMillis() < reactionUntil) reaction else DigiSprite.Mood.TALK
         dialogueSprite?.update(spritePhase, Mode.READY, mood, lookToward = 1, reduceMotion = reduceMotion, pet = displayedPet())
     }
@@ -521,7 +594,7 @@ class MainActivity : Activity() {
     private fun updateDraft() { focusValue.text = draftFocus.toString(); restValue.text = draftRest.toString() }
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        if (screen == "settings") { screen = ""; showState() }
+        if (screen == "settings" || screen == "comment") { screen = ""; showState() }
         else super.onBackPressed()
     }
 }

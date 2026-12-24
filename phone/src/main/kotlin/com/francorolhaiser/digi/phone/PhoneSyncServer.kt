@@ -49,7 +49,11 @@ internal class PhoneSyncServer(private val context:Context,private val history:P
                                 var count=0
                                 repeat(256){
                                     val bytes=LocalSyncProtocol.read(input)
-                                    if(bytes.isEmpty()){notify("Sincronizado · $count registros recibidos");return@connectionUse}
+                                    if(bytes.isEmpty()){
+                                        val pool=history.refreshFindings()
+                                        LocalSyncProtocol.send(output,PoolCodec.encode(pool))
+                                        notify("Sincronizado · $count registros recibidos");return@connectionUse
+                                    }
                                     val batch=SnapshotCodec.decodeRecordBatch(bytes)
                                     if(token!=generation)return@connectionUse
                                     val result=history.ingest(batch)

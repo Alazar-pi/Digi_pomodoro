@@ -167,3 +167,40 @@ la notificación, el ajuste visual y la duración de batería en el dispositivo.
   en segundo plano ni compatibilidad Galaxy Watch4 hasta verificar.
   Pendientes: integración de hallazgos teléfono→reloj, robustecer
   reanudación/reconexión fuera de primer plano y pruebas físicas.
+
+### Corte E inicial — hallazgos, diario y diálogo (0.3-dev.6)
+- F1–F9 calculadas sobre registros válidos; F10 reservado. Contrastes
+  exploratorios por fecha (2.000 réplicas de bootstrap, semilla reproducible,
+  p aproximado ajustado Bonferroni; mínimos de muestra/efecto, dispersión,
+  intervalo y techo de certeza con pocas fechas independientes).
+  No implica causalidad ni validación empírica de supuestos.
+- F5 compara pares por jornada; F6/F8 requieren rest completo y vínculos
+  consecutivos; F7 meses; F9 récord observado sin p-valor.
+- Diario conserva texto/evidencia original y la versión vigente; candidatos
+  repetidos no duplican entradas. Pool válido enviado por Bluetooth al reloj.
+  Por prudencia los hallazgos analíticos expiran al final del día siguiente
+  al cálculo si no se sincronizan; F9 vence tras 7 fechas salvo nuevo récord.
+- Digi habla solo por toque en reposo/descanso, 50% de probabilidad, recencia
+  exponencial, permite repetir; si no hay hallazgos válidos dice que aún no
+  observó nada curioso. No detiene el descanso; texto progresivo, toque
+  para revelar/cerrar, cierre tras 30 s una vez revelado.
+- Protocolo local v2 (ambos APK deben coincidir). El transporte todavía
+  requiere probar Galaxy Watch4 y teléfono; no se promete segundo plano.
+  La calibración estadística con datos reales permanece abierta.
+
+### Candidato 0.3-beta.1
+- Ambos APK usan el identificador y certificado beta original (instalar
+  como actualización; no desinstalar para evitar perder historial).
+- Opcional: servicio de sincronización en primer plano en el teléfono
+  (activación explícita y notificación del sistema), tarea Wear periódica
+  de 15 min sujeta a batería y restricciones de Android. Si está
+  desactivado, sincroniza al abrir ambas aplicaciones. No se garantiza
+  tiempo exacto ni funcionamiento en el Galaxy Watch4 hasta prueba física.
+- El menú Wear incluye vista de prueba aislada de las cuatro formas y
+  gestos; no cambia el personaje real ni escribe historial. Las pruebas
+  sintéticas de temporizador siguen fuera del historial (reloj inyectado).
+- La beta candidata requiere prueba física integral, revisión estética,
+  permisos Bluetooth/alarmas, recuperación, alertas, autonomía, sincronización
+  real y calibración empírica del análisis. No declarar release final ni
+  fusionar main antes de validar. La decisión de Franco es posponer pruebas
+  físicas hasta el final, manteniendo comprobaciones automatizadas.

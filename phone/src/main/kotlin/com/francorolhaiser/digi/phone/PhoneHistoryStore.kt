@@ -6,16 +6,75 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.francorolhaiser.digi.core.*
 import java.io.IOException
+import java.time.LocalDate
+import org.json.JSONObject
 
 /** Durable history only: the phone never receives a timer snapshot.
  * Acknowledgements must be returned to the transport only after this transaction succeeds. */
-internal class PhoneHistoryStore(context: Context):SQLiteOpenHelper(context,"digi_history.db",null,1) {
+internal class PhoneHistoryStore(context: Context):SQLiteOpenHelper(context,"digi_history.db",null,3) {
     override fun onCreate(db:SQLiteDatabase) {
         db.execSQL("CREATE TABLE records (id TEXT PRIMARY KEY, origin TEXT NOT NULL, revision INTEGER NOT NULL, date TEXT NOT NULL, data BLOB NOT NULL)")
         db.execSQL("CREATE INDEX records_date ON records(date)")
+        createFindings(db)
     }
     override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int){
-        throw IOException("Historial: migración no definida.")
+        when {
+            oldVersion==1 && newVersion==3 -> createFindings(db)
+            oldVersion==2 && newVersion==3 -> {
+                db.execSQL("ALTER TABLE findings ADD COLUMN latestText TEXT")
+                db.execSQL("ALTER TABLE findings ADD COLUMN latestEvidence TEXT")
+                db.execSQL("UPDATE findings SET latestText=text, latestEvidence=evidence")
+            }
+            else->throw IOException("Historial: migración no definida.")
+        }
+    }
+    private fun createFindings(db:SQLiteDatabase){
+        db.execSQL("CREATE TABLE findings (id TEXT PRIMARY KEY, fn INTEGER NOT NULL, text TEXT NOT NULL, unlocked TEXT NOT NULL, validThrough TEXT NOT NULL, evidence TEXT NOT NULL, latestText TEXT, latestEvidence TEXT, active INTEGER NOT NULL)")
+    }
+    data class DiaryEntry(val finding:SpokenFinding,val active:Boolean,val latestText:String)
+    @Synchronized fun diary():List<DiaryEntry> =
+        readableDatabase.query("findings",arrayOf("id","text","unlocked","validThrough","active","latestText"),null,null,null,null,"unlocked DESC,id").use{c->
+            buildList{while(c.moveToNext())add(DiaryEntry(SpokenFinding(c.getString(0),c.getString(1),c.getString(2),c.getString(3)),c.getInt(4)==1,c.getString(5)?:c.getString(1)))}
+        }
+    private fun evidenceJson(e:Evidence):String {
+        fun group(g:GroupStats)=JSONObject().put("n",g.n).put("dates",g.dates).put("mean",g.mean).put("variance",g.variance)
+        return JSONObject().put("first",group(e.first)).put("second",e.second?.let(::group)?:JSONObject.NULL)
+            .put("difference",e.difference).put("low",e.low).put("high",e.high).put("pAdjusted",e.adjustedP?:JSONObject.NULL)
+            .put("method",e.method).put("certainty",e.certainty.name).toString()
+    }
+    @Synchronized fun refreshFindings(today:LocalDate=LocalDate.now()):List<SpokenFinding>{
+        val db=writableDatabase
+        val findings=Insights.calculate(read(db),today)
+        val existing=diary().associateBy{it.finding.key}
+        db.beginTransaction()
+        try{
+            db.execSQL("UPDATE findings SET active=0")
+            for(f in findings){
+                val old=existing[f.key]
+                // Keep first observation and evidence immutable; refresh only validity.
+                // A changed conclusion/text receives a distinct candidate key from the engine.
+                val expiry=f.validThrough?:today.plusDays(1).toString()
+                if(old!=null && LocalDate.parse(old.finding.unlocked)>today)continue
+                if(old==null){
+                    val v=ContentValues().apply{
+                        put("id",f.key);put("fn",f.function);put("text",f.text);put("unlocked",today.toString())
+                        put("validThrough",expiry);put("evidence",evidenceJson(f.evidence));put("latestText",f.text);put("latestEvidence",evidenceJson(f.evidence));put("active",1)
+                    }
+                    check(db.insertOrThrow("findings",null,v)!=-1L)
+                }else{
+                    // Certainty can weaken; do not repeat stronger historical wording as current.
+                    // The active pool is reconstructed from current evidence below.
+                    db.execSQL("UPDATE findings SET active=1,validThrough=?,latestText=?,latestEvidence=? WHERE id=?",arrayOf(expiry,f.text,evidenceJson(f.evidence),f.key))
+                }
+            }
+            db.setTransactionSuccessful()
+        }finally{db.endTransaction()}
+        // The historical text remains unchanged in the diary, while speech uses current validated wording.
+        return findings.mapNotNull{f->
+            val unlocked=existing[f.key]?.finding?.unlocked?:today.toString()
+            if(LocalDate.parse(unlocked)>today)null else SpokenFinding(f.key,f.text,unlocked,
+                f.validThrough?:today.plusDays(1).toString())
+        }
     }
     private fun read(db:SQLiteDatabase):List<Record> =
         db.query("records",arrayOf("data"),null,null,null,null,"date,rowid").use{ cursor ->
@@ -42,6 +101,8 @@ internal class PhoneHistoryStore(context: Context):SQLiteOpenHelper(context,"dig
         }finally{db.endTransaction()}
     }
     @Synchronized fun clearLocal(){
-        writableDatabase.delete("records",null,null)
+        val db=writableDatabase;db.beginTransaction()
+        try{db.delete("records",null,null);db.delete("findings",null,null);db.setTransactionSuccessful()}
+        finally{db.endTransaction()}
     }
 }

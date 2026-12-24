@@ -8,6 +8,7 @@ import java.io.*
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 private class SyncReceipts(context:Context):SQLiteOpenHelper(context,"digi_sync_acks.db",null,1){
     override fun onCreate(db:SQLiteDatabase){db.execSQL("CREATE TABLE receipts (peer TEXT NOT NULL, id TEXT NOT NULL, origin TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(peer,id,origin))")}
@@ -31,14 +32,14 @@ private class SyncReceipts(context:Context):SQLiteOpenHelper(context,"digi_sync_
  * No transport runs while Activity is paused in this first cut. */
 internal class WearSyncClient(private val context:Context,private val notify:(String)->Unit){
     @Volatile private var generation=0
-    @Volatile private var active=false
+    companion object { private val globalActive=AtomicBoolean(false) }
     @Volatile private var socket:BluetoothSocket?=null
     private val watchdog=Executors.newSingleThreadScheduledExecutor()
     @Synchronized fun stop(){generation++;runCatching{socket?.close()};socket=null}
     fun dispose(){stop();watchdog.shutdownNow()}
-    @Synchronized fun trySync(address:String){
-        if(active)return
-        active=true;val token=generation
+    @Synchronized fun trySync(address:String,onFinished:()->Unit={}):Boolean{
+        if(!globalActive.compareAndSet(false,true))return false
+        val token=generation
         Thread({
             try{
                 val adapter=context.getSystemService(BluetoothManager::class.java).adapter
@@ -57,18 +58,29 @@ internal class WearSyncClient(private val context:Context,private val notify:(St
                             repeat(256){
                                 if(token!=generation)return@use
                                 val batch=HistorySync.nextBatch(WearEngine.snapshot(context).records,db.read(peer))
-                                if(batch.isEmpty()){LocalSyncProtocol.send(output,byteArrayOf());notify("Historial sincronizado");return@use}
+                                if(batch.isEmpty()){
+                                    LocalSyncProtocol.send(output,byteArrayOf())
+                                    val pool=PoolCodec.decode(LocalSyncProtocol.read(input))
+                                    check(context.getSharedPreferences("digi_comments",Context.MODE_PRIVATE).edit()
+                                        .putString("pool",android.util.Base64.encodeToString(PoolCodec.encode(pool),android.util.Base64.NO_WRAP)).commit())
+                                    notify("Historial y hallazgos sincronizados");return@use
+                                }
                                 LocalSyncProtocol.send(output,SnapshotCodec.encodeRecordBatch(batch))
                                 val acks=AckCodec.decode(LocalSyncProtocol.read(input))
                                 require(acks.all{a->batch.any{r->a.id==r.id && a.origin==r.origin && a.revision==r.revision}})
                                 db.store(peer,acks)
-                                if(acks.size!=batch.size){LocalSyncProtocol.send(output,byteArrayOf());notify("Hay un conflicto de registros");return@use}
+                                if(acks.size!=batch.size){
+                                    LocalSyncProtocol.send(output,byteArrayOf())
+                                    PoolCodec.decode(LocalSyncProtocol.read(input))
+                                    notify("Hay un conflicto de registros");return@use
+                                }
                             }
                         }finally{db.close()}
                     }finally{timeout.cancel(false)}
                 }
             }catch(_:Exception){/* offline: durable records and receipts allow a later retry */}
-            finally{synchronized(this){active=false;socket=null}}
+            finally{synchronized(this){socket=null;globalActive.set(false)};onFinished()}
         },"Digi-wear-sync").start()
+        return true
     }
 }

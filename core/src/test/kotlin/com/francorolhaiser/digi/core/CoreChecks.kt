@@ -383,5 +383,101 @@ fun main() {
         check(runCatching{LocalSyncProtocol.read(java.io.DataInputStream(java.io.ByteArrayInputStream(byteArrayOf(-1,-1,-1,-1))))}.isFailure)
         check(runCatching{LocalSyncProtocol.read(java.io.DataInputStream(java.io.ByteArrayInputStream(byteArrayOf(0,0,0,3,1))))}.isFailure)
     }
+    test("insights omit insufficient groups, records, and invalid focus") {
+        val records=dayRecords(0,240)
+        check(Insights.calculate(records,java.time.LocalDate.of(2026,1,1)).isEmpty())
+    }
+    test("date-cluster contrast identifies focus pattern and stores variance") {
+        val zone=java.time.ZoneId.of(at.zone)
+        val today=java.time.LocalDate.of(2026,2,25)
+        val records=(0..19).flatMap { i ->
+            val date=today.minusDays(i.toLong())
+            listOf(8 to (3+i%2),15 to (8+i%2)).mapIndexed{j,(hour,score)->
+                val id=UUID(600+i.toLong(),j.toLong())
+                val start=date.atTime(hour,0).atZone(zone).toInstant().toEpochMilli()
+                Record(id,id,Phase.FOCUS,25*MINUTE,25*MINUTE,start,start+25*MINUTE,zone.id,date.toString(),null,Status.COMPLETE,Evaluation(Worked.YES,score,true))
+            }
+        }
+        val results=Insights.calculate(records,today)
+        val f1=results.first{it.function==1}
+        check(f1.key.contains("14–18") && f1.evidence.first.variance>0 && f1.evidence.adjustedP!!<=.10)
+        check(Insights.calculate(records,today)==results)
+        val tie=records.map{it.copy(evaluation=Evaluation(Worked.YES,6,true))}
+        check(Insights.calculate(tie,today).none{it.function==1})
+    }
+    test("personal record is observational and persists after a shorter high-focus block") {
+        val today=java.time.LocalDate.of(2026,2,25)
+        val zone=java.time.ZoneId.of(at.zone)
+        val records=(0..6).map{i->
+            val date=today.minusDays((6-i).toLong())
+            val start=date.atStartOfDay(zone).toInstant().toEpochMilli()
+            val id=UUID(700,i.toLong());val minutes=if(i==5)35 else 25
+            Record(id,id,Phase.FOCUS,minutes*MINUTE,minutes*MINUTE,start,start+minutes*MINUTE,zone.id,date.toString(),null,Status.COMPLETE,Evaluation(Worked.YES,9,true))
+        }
+        val f=Insights.calculate(records,today).single{it.function==9}
+        check(f.evidence.certainty==Certainty.OBSERVED && f.evidence.adjustedP==null && f.key.endsWith(records[5].id.toString()))
+    }
+    test("comment choice is roughly 50 percent; stale pool uses fallback and repeats") {
+        val today=java.time.LocalDate.of(2026,2,25)
+        val fresh=SpokenFinding("a","Nuevo",today.toString(),today.toString())
+        val older=SpokenFinding("b","Viejo",today.minusDays(7).toString(),today.toString())
+        val r=kotlin.random.Random(54);val selected=(1..20000).map{CommentSelector.choose(listOf(fresh,older),today,r)}
+        check(selected.count{it!=null} in 9700..10300)
+        check(selected.count{it=="Nuevo"}>selected.count{it=="Viejo"})
+        check(PoolCodec.decode(PoolCodec.encode(listOf(fresh,older)))==listOf(fresh,older))
+        val stale=(1..100).map{CommentSelector.choose(listOf(fresh,older),today.plusDays(1),r)}.filterNotNull()
+        check(stale.isNotEmpty() && stale.all{it=="Todavía no observé nada curioso."})
+    }
+    test("F2 F3 F4 compare valid day and duration groups") {
+        val today=java.time.LocalDate.of(2026,2,28)
+        val zone=java.time.ZoneId.of(at.zone)
+        val dataset=(0..27).flatMap{i->
+            val date=today.minusDays(i.toLong())
+            listOf(20,50).mapIndexed{j,m->
+                val id=UUID(800+i.toLong(),j.toLong())
+                val start=date.atTime(10+j*2,0).atZone(zone).toInstant().toEpochMilli()
+                val dayAdjust=when(date.dayOfWeek.value){1->2;2->-2;else->0}
+                val score=(if(j==0)4 else 8)+dayAdjust
+                Record(id,id,Phase.FOCUS,m*MINUTE,m*MINUTE,start,start+m*MINUTE,zone.id,date.toString(),null,Status.COMPLETE,Evaluation(Worked.YES,score,true))
+            }
+        }
+        val results=Insights.calculate(dataset,today)
+        check(results.any{it.function==4})
+        // Use a purely day-dependent dataset so duration mixing cannot dominate comparison.
+        val days=dataset.map{r->r.copy(evaluation=Evaluation(Worked.YES,when(java.time.LocalDate.parse(r.localDate).dayOfWeek.value){1->9;2->3;else->6},true))}
+        val dayResults=Insights.calculate(days,today)
+        check(dayResults.any{it.function==2 && it.key.contains("lunes")})
+        check(dayResults.any{it.function==3 && it.key.contains("martes")})
+    }
+    test("F5 paired fatigue, F6 activity and F8 duration use linked same-journey rests") {
+        val today=java.time.LocalDate.of(2026,2,28);val zone=java.time.ZoneId.of(at.zone)
+        val dataset=(0..19).flatMap{i->
+            val d=today.minusDays(i.toLong());val start=d.atTime(9,0).atZone(zone).toInstant().toEpochMilli()
+            val journey=UUID(900+i.toLong(),0);val first=UUID(900+i.toLong(),1);val rest=UUID(900+i.toLong(),2);val next=UUID(900+i.toLong(),3)
+            val good=i%2==0;val length=if(good)10 else 3
+            listOf(Record(first,journey,Phase.FOCUS,25*MINUTE,25*MINUTE,start,start+25*MINUTE,zone.id,d.toString(),null,Status.COMPLETE,Evaluation(Worked.YES,5,true)),
+                Record(rest,journey,Phase.REST,length*MINUTE,length*MINUTE,start+25*MINUTE,start+(25+length)*MINUTE,zone.id,d.toString(),first,Status.COMPLETE,
+                    activity=if(good)Activity.WALK else Activity.TIKTOK,restAnswered=true,nextFocus=next),
+                Record(next,journey,Phase.FOCUS,25*MINUTE,25*MINUTE,start+(25+length)*MINUTE,start+(50+length)*MINUTE,zone.id,d.toString(),null,Status.COMPLETE,Evaluation(Worked.YES,if(good)9 else 2,true)))
+        }
+        val result=Insights.calculate(dataset,today)
+        check(result.any{it.function==6 && it.key.contains("caminar")})
+        check(result.any{it.function==8 && it.key.contains("10–14")})
+        val broken=dataset.map{if(it.phase==Phase.REST)it.copy(nextFocus=null) else it}
+        check(Insights.calculate(broken,today).none{it.function==6 || it.function==8})
+        val tired=dataset.map{r->if(r.phase==Phase.FOCUS)r.copy(evaluation=Evaluation(Worked.YES,if(r.id.leastSignificantBits==1L)9 else 4,true)) else r}
+        check(Insights.calculate(tired,today).any{it.function==5})
+    }
+    test("F7 compares months rather than the 28-day window") {
+        val today=java.time.LocalDate.of(2026,2,25);val zone=java.time.ZoneId.of(at.zone)
+        val records=listOf(java.time.LocalDate.of(2026,1,1),java.time.LocalDate.of(2026,2,1)).flatMapIndexed{j,base->
+            (0..11).map{i->
+                val date=base.plusDays(i.toLong());val start=date.atStartOfDay(zone).toInstant().toEpochMilli()
+                val id=UUID(1000+j.toLong(),i.toLong())
+                Record(id,id,Phase.FOCUS,25*MINUTE,25*MINUTE,start,start+25*MINUTE,zone.id,date.toString(),null,Status.COMPLETE,Evaluation(Worked.YES,if(j==0)4 else 8,true))
+            }
+        }
+        check(Insights.calculate(records,today).any{it.function==7 && it.evidence.difference>0})
+    }
     println("PASSED: $passed core scenarios")
 }

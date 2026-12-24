@@ -4,6 +4,9 @@ import android.app.Activity
 import android.Manifest
 import android.bluetooth.BluetoothManager
 import android.content.pm.PackageManager
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.os.Build
 import android.app.AlertDialog
 import android.graphics.*
@@ -31,6 +34,17 @@ class PhoneActivity:Activity() {
     private var syncStatus="Selecciona tu reloj vinculado"
     private val prefs get()=getSharedPreferences("local_sync",MODE_PRIVATE)
     private var foreground=false
+    private val uiHandler=Handler(Looper.getMainLooper())
+    private val serviceRefresh=object:Runnable{
+        override fun run(){
+            if(!foreground)return
+            if(prefs.getBoolean("background",false)){
+                val status=prefs.getString("status","Servicio Bluetooth activo")!!
+                if(status!=syncStatus){syncStatus=status;render()}
+            }
+            uiHandler.postDelayed(this,3000)
+        }
+    }
     private fun dp(x:Int)=(x*resources.displayMetrics.density).toInt()
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
@@ -39,13 +53,25 @@ class PhoneActivity:Activity() {
         window.statusBarColor=bgColor;window.navigationBarColor=bgColor
         render()
     }
-    override fun onResume(){super.onResume();foreground=true;if(::store.isInitialized){render();startSync()}}
-    override fun onPause(){foreground=false;if(::sync.isInitialized)sync.stop();super.onPause()}
+    override fun onResume(){super.onResume();foreground=true;if(::store.isInitialized){render();startSync();refreshDiary();uiHandler.removeCallbacks(serviceRefresh);uiHandler.post(serviceRefresh)}}
+    override fun onPause(){foreground=false;uiHandler.removeCallbacks(serviceRefresh);if(::sync.isInitialized)sync.stop();super.onPause()}
     override fun onDestroy(){if(::sync.isInitialized)sync.dispose();super.onDestroy()}
+    private fun refreshDiary(){
+        Thread({
+            runCatching{store.refreshFindings()}
+            runOnUiThread{if(foreground)render()}
+        },"Digi-insights").start()
+    }
     private fun permitted()=Build.VERSION.SDK_INT<31 || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)==PackageManager.PERMISSION_GRANTED
     private fun startSync(){
         if(!permitted())return
-        prefs.getString("watch",null)?.let{sync.start(it)}
+        prefs.getString("watch",null)?.let{address->
+            if(prefs.getBoolean("background",false)){
+                sync.stop()
+                runCatching{startForegroundService(Intent(this,PhoneSyncService::class.java))}
+                    .onFailure{prefs.edit().putBoolean("background",false).apply();sync.start(address)}
+            } else sync.start(address)
+        }
     }
     private fun chooseWatch(){
         if(!permitted()){requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT),12);return}
@@ -109,6 +135,11 @@ class PhoneActivity:Activity() {
         val values=generateSequence(start){it.plusDays(1)}.takeWhile{it<=today}
             .map{d->valid.filter{it.localDate==d.toString()}.sumOf{it.activeMs}/MINUTE}.toList()
         daily.addView(HistoryChart(this,values,gold),LinearLayout.LayoutParams(-1,dp(142)))
+        val hourly=card()
+        hourly.addView(text("Minutos efectivos por hora",17f,light,true))
+        val hours=(0..23).map{h->valid.filter{Instant.ofEpochMilli(it.startedWallMs).atZone(ZoneId.of(it.zone)).hour==h}.sumOf{it.activeMs}/MINUTE}
+        hourly.addView(HistoryChart(this,hours,gold),LinearLayout.LayoutParams(-1,dp(130)))
+        hourly.addView(text("0 h                 12 h                  23 h",12f,muted))
         if(records.isEmpty()){
             card().addView(text("Todavía no hay registros en este período.",15f,muted))
         }else{
@@ -142,13 +173,30 @@ class PhoneActivity:Activity() {
             addView(text("Sincronización Bluetooth",17f,light,true))
             addView(text(syncStatus,14f,muted))
             addView(button("Seleccionar reloj"){chooseWatch()})
-            addView(text("Abre Digi en ambos dispositivos para sincronizar esta versión de prueba.",13f,muted))
-            addView(text("Los hallazgos de Digi y su diario se incorporarán en P6.",14f,muted))
+            addView(button(if(prefs.getBoolean("background",false))"Desactivar sync en segundo plano" else "Activar sync en segundo plano"){
+                if(!permitted() || prefs.getString("watch",null)==null){chooseWatch();return@button}
+                val enabled=!prefs.getBoolean("background",false)
+                prefs.edit().putBoolean("background",enabled).apply()
+                if(!enabled)stopService(Intent(this@PhoneActivity,PhoneSyncService::class.java))
+                startSync();render()
+            })
+            addView(text("En segundo plano, Android mantiene un servicio visible y decide cuándo ejecuta el reloj. Sin servicio, abre ambas apps.",13f,muted))
+            addView(button("Actualizar análisis"){refreshDiary()})
+        }
+        val diary=card()
+        diary.addView(text("Diario de Digi",19f,gold,true))
+        val entries=runCatching{store.diary()}.getOrDefault(emptyList())
+        if(entries.isEmpty())diary.addView(text("Todavía no hay hallazgos con evidencia suficiente.",14f,muted))
+        entries.take(100).forEach{entry->
+            diary.addView(text(entry.finding.unlocked + if(entry.active)" · Vigente" else " · Histórico",12f,muted).apply{setPadding(0,dp(12),0,0)})
+            diary.addView(text(if(entry.active)entry.latestText else entry.finding.text,15f,light))
+            if(entry.active && entry.latestText!=entry.finding.text)
+                diary.addView(text("Primera observación: "+entry.finding.text,12f,muted))
         }
         body.addView(button("Borrar copia local"){
             AlertDialog.Builder(this).setTitle("¿Borrar historial del teléfono?")
                 .setMessage("No se elimina el historial del reloj. Podrá volver a sincronizarse.")
-                .setNegativeButton("Cancelar",null).setPositiveButton("Borrar"){_,_->sync.resetGeneration();store.clearLocal();startSync();render()}.show()
+                .setNegativeButton("Cancelar",null).setPositiveButton("Borrar"){_,_->stopService(Intent(this@PhoneActivity,PhoneSyncService::class.java));sync.resetGeneration();store.clearLocal();startSync();render()}.show()
         },LinearLayout.LayoutParams(-1,dp(48)).apply{topMargin=dp(12)})
     }
 }

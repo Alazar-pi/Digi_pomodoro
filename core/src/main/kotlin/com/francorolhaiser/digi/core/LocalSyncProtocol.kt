@@ -10,10 +10,10 @@ object LocalSyncProtocol {
     val SERVICE_UUID:UUID=UUID.fromString("84b1f57e-87b4-4ce8-862d-e5f763ac2abc")
     private const val MAGIC=0x44474931
     fun hello(out:DataOutputStream,store:UUID){
-        out.writeInt(MAGIC);out.writeInt(1);out.writeLong(store.mostSignificantBits);out.writeLong(store.leastSignificantBits);out.flush()
+        out.writeInt(MAGIC);out.writeInt(2);out.writeLong(store.mostSignificantBits);out.writeLong(store.leastSignificantBits);out.flush()
     }
     fun readHello(input:DataInputStream):UUID{
-        require(input.readInt()==MAGIC && input.readInt()==1)
+        require(input.readInt()==MAGIC && input.readInt()==2)
         return UUID(input.readLong(),input.readLong())
     }
     fun send(out:DataOutputStream,bytes:ByteArray){
