@@ -67,7 +67,7 @@ data class State(
     val previousFocus: UUID? = null, val canSkipRest: Boolean = false, val closedWallMs: Long? = null,
     val records: List<Record> = emptyList(), val processed: Set<UUID> = emptySet(), val revision: Long = 0,
     val draft: EvaluationDraft? = null, val origin: Origin = Origin.WEAR,
-    val adaptation: Adaptation = Adaptation()
+    val adaptation: Adaptation = Adaptation(), val pet: Pet = Pet()
 ) {
     init {
         require(revision >= 0)
@@ -151,7 +151,8 @@ object Reducer {
                         previousFocus = id, canSkipRest = a.value.worked == Worked.NO, draft = null,
                         records = s.records.map { if (it.id == id) it.copy(evaluation = a.value, revision = it.revision + 1) else it })
                     if (evaluated.records.lastOrNull { it.id == id }?.validFocus == true)
-                        evaluated.copy(adaptation = AdaptivePomodoro.consider(evaluated)) else evaluated
+                        evaluated.copy(adaptation = AdaptivePomodoro.consider(evaluated),
+                            pet = PetEvolution.consider(evaluated.pet, evaluated.records, event.id, now.wallMs)) else evaluated
                 } else s
                 is Action.RestActivity -> if (s.stage == Stage.REST_EVALUATION) {
                     val id = s.pending!!

@@ -43,6 +43,7 @@ import com.francorolhaiser.digi.core.Settings as CoreSettings
 import com.francorolhaiser.digi.core.Stage
 import com.francorolhaiser.digi.core.State
 import com.francorolhaiser.digi.core.Worked
+import com.francorolhaiser.digi.core.PetForm
 import kotlin.math.ceil
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -72,6 +73,7 @@ class MainActivity : Activity() {
     private var revealUntil = 0L
     private var reactionUntil = 0L
     private var reaction = DigiSprite.Mood.NORMAL
+    private var evolutionStart = 0L
     private var reduceMotion = false
     private var typing: Runnable? = null
     private var typedLabel: TextView? = null
@@ -177,6 +179,11 @@ class MainActivity : Activity() {
                     else -> DigiSprite.Mood.ENCOURAGE
                 }
                 reactionUntil = SystemClock.uptimeMillis() + 2500
+            }
+            if (prior.pet.form != state.pet.form) {
+                evolutionStart = SystemClock.uptimeMillis()
+                reaction = DigiSprite.Mood.CELEBRATE
+                reactionUntil = evolutionStart + 3500
             }
             showState()
         } catch (e: Exception) { showError() }
@@ -297,6 +304,8 @@ class MainActivity : Activity() {
                 else if (index == 1) commit(Action.Finish(false), revision)
             }.show()
     }
+    private fun displayedPet(): PetForm =
+        if (!reduceMotion && evolutionStart > 0 && SystemClock.uptimeMillis()-evolutionStart < 900) PetForm.COCOON else state.pet.form
     private fun renderTimer() {
         val remaining = state.remaining(WearEngine.clock(this))
         val duration = state.active?.plannedMs ?: state.settings.duration(state.readyPhase)
@@ -304,7 +313,7 @@ class MainActivity : Activity() {
         timeLabel.text = String.format(Locale.ROOT, "%02d:%02d", sec / 60, sec % 60)
         val now = SystemClock.uptimeMillis()
         val mood = if (now < reactionUntil) reaction else DigiSprite.Mood.NORMAL
-        digi.update(spritePhase, spriteMode, mood, reduceMotion = reduceMotion)
+        digi.update(spritePhase, spriteMode, mood, reduceMotion = reduceMotion, pet = displayedPet())
         root.tint = color()
         root.fraction = (remaining.toDouble() / duration).toFloat().coerceIn(0f, 1f)
         root.invalidate()
@@ -360,7 +369,7 @@ class MainActivity : Activity() {
     private fun animateDialogue() {
         if (screen != "evaluate" && screen != "decision") return
         val mood = if (SystemClock.uptimeMillis() < reactionUntil) reaction else DigiSprite.Mood.TALK
-        dialogueSprite?.update(spritePhase, Mode.READY, mood, lookToward = 1, reduceMotion = reduceMotion)
+        dialogueSprite?.update(spritePhase, Mode.READY, mood, lookToward = 1, reduceMotion = reduceMotion, pet = displayedPet())
     }
     /** Persistent questions with a separate, dismissible text reveal; answers never time out. */
     private fun evaluationScreen() {
@@ -371,7 +380,7 @@ class MainActivity : Activity() {
         root = RoundPanel(this, false)
         val creature = DigiSprite(this)
         dialogueSprite = creature
-        creature.update(spritePhase, Mode.READY, DigiSprite.Mood.TALK, lookToward = 1, reduceMotion = reduceMotion)
+        creature.update(spritePhase, Mode.READY, DigiSprite.Mood.TALK, lookToward = 1, reduceMotion = reduceMotion, pet = displayedPet())
         root.place(creature, .23f, .07f, .22f, .20f)
         if (state.stage == Stage.REST_EVALUATION) {
             root.place(question("¿Cómo descansaste?", 16), .12f, .27f, .76f, .15f)
@@ -417,7 +426,7 @@ class MainActivity : Activity() {
         root = RoundPanel(this, false)
         val creature = DigiSprite(this)
         dialogueSprite = creature
-        creature.update(spritePhase, Mode.READY, DigiSprite.Mood.TALK, lookToward = 1, reduceMotion = reduceMotion)
+        creature.update(spritePhase, Mode.READY, DigiSprite.Mood.TALK, lookToward = 1, reduceMotion = reduceMotion, pet = displayedPet())
         root.place(creature, .23f, .07f, .22f, .20f)
         val proposal = state.adaptation.proposal
         if (proposal != null) {

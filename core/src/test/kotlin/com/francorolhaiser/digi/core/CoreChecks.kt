@@ -258,8 +258,11 @@ fun main() {
     }
     test("v1 snapshot migration preserves records and resets adaptation window") {
         val old = blocks(List(2) { 9 to true })
-        val v2 = SnapshotCodec.encode(old)
-        // v1 has identical prefix, without the empty adaptation count and presence flag.
+        val v3 = SnapshotCodec.encode(old)
+        // v2 has identical prefix, without the default pet (UTF length, COCOON, absent timestamp).
+        val v2 = v3.copyOf(v3.size - 9).also { it[7] = 2 }
+        check(SnapshotCodec.decode(v2) == old)
+        // v1 lacks the empty adaptation count and presence flag as well.
         val v1 = v2.copyOf(v2.size - 5).also { it[7] = 1 }
         val migrated = SnapshotCodec.decode(v1)
         check(migrated == old.copy(adaptation = Adaptation(old.records.size)))
@@ -269,6 +272,65 @@ fun main() {
         val focus = runBlock(State(), 0, Evaluation(Worked.YES, 6, false))
         val rest = apply(focus, Action.Start, time(85))
         check(rest.active!!.journey != focus.journey && rest.active.previousFocus == null)
+    }
+    fun dayRecords(day: Int, minutes: Int = 240, worked: Boolean = true): List<Record> {
+        // Purposely nonconsecutive dates, all synthetic.
+        val date = java.time.LocalDate.of(2026, 1, 1).plusDays(day * 2L).toString()
+        var left = minutes
+        return buildList {
+            while (left > 0) {
+                val duration = minOf(left, 60)
+                val id = UUID(day.toLong()+1, size.toLong()+1)
+                add(Record(id,id,Phase.FOCUS,duration*MINUTE,duration*MINUTE,
+                    at.wallMs,at.wallMs+duration*MINUTE,at.zone,date,null,Status.COMPLETE,
+                    Evaluation(if(worked) Worked.YES else Worked.NO,
+                        if(worked) 7 else null, if(worked) false else null)))
+                left -= duration
+            }
+        }
+    }
+    test("productive days use four effective hours, distinct nonconsecutive local dates") {
+        val below = dayRecords(0,239)
+        val exact = dayRecords(1,240)
+        val above = dayRecords(2,250)
+        val improductive = dayRecords(3,300,false)
+        val incomplete = dayRecords(4,300).map { it.copy(status=Status.EARLY,evaluation=null) }
+        val imported = dayRecords(5,300).map { it.copy(legacyImported=true) }
+        val phone = dayRecords(6,300).map { it.copy(origin=Origin.PHONE) }
+        val duplicate = below + below
+        check(PetEvolution.productiveDays(duplicate+exact+above+improductive+incomplete+imported+phone).size == 2)
+    }
+    test("evolution unlocks on seventh productive day, never resamples after persistence") {
+        val six=(0..5).flatMap { dayRecords(it) }
+        val seven=six+dayRecords(6)
+        check(PetEvolution.consider(Pet(),six,UUID(0,1),at.wallMs).form == PetForm.COCOON)
+        val evolved = PetEvolution.consider(Pet(),seven,UUID(0,2),at.wallMs)
+        check(evolved.form != PetForm.COCOON)
+        val restored=SnapshotCodec.decode(SnapshotCodec.encode(State(records=seven,pet=evolved)))
+        check(restored.pet == evolved)
+        check(PetEvolution.consider(restored.pet,seven+dayRecords(7),UUID(0,3),at.wallMs+MINUTE)==evolved)
+        check(PetEvolution.consider(Pet(),seven,UUID(0,2),at.wallMs)==evolved)
+    }
+    test("evolution has three equiprobable outcomes, no preference classifier") {
+        val random=kotlin.random.Random(24)
+        val counts=(1..30_000).groupingBy { PetEvolution.choose(UUID(random.nextLong(),random.nextLong())) }.eachCount()
+        check(counts.size==3 && counts.values.all { it in 9500..10500 })
+    }
+    test("reducer persists evolution in same transaction as seventh day evaluation") {
+        val records=(0..5).flatMap { dayRecords(it) }
+        val seventh=dayRecords(6,180)
+        val day=seventh.first().localDate
+        val startWall=java.time.LocalDate.parse(day).atStartOfDay(java.time.ZoneId.of(at.zone)).toInstant().toEpochMilli()
+        val start=at.copy(wallMs=startWall)
+        val state=State(records=records+seventh,settings=Settings(60,5))
+        val running=apply(state,Action.Start,start)
+        val done=apply(running,Action.Refresh,time(60,start))
+        check(done.pet.form==PetForm.COCOON)
+        val e=event(done,Action.Evaluate(Evaluation(Worked.YES,7,false)))
+        val evaluated=Reducer.apply(done,e,time(60,start)).state
+        check(evaluated.pet.form!=PetForm.COCOON && evaluated.records.last().validFocus)
+        check(Reducer.apply(evaluated,e,time(60,start)).state==evaluated)
+        check(SnapshotCodec.decode(SnapshotCodec.encode(evaluated))==evaluated)
     }
     println("PASSED: $passed core scenarios")
 }

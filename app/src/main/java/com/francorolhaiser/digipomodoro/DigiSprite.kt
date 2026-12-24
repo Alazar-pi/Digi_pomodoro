@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.*
 import android.os.SystemClock
 import android.view.View
+import com.francorolhaiser.digi.core.PetForm
 import kotlin.math.min
 
 /** Handmade, original 32×32 capullo based on the approved celestial cocoon concept.
@@ -16,31 +17,38 @@ internal class DigiSprite(context: Context) : View(context) {
     private var pose = -1
     private var mood = Mood.NORMAL
     private var inward = 0
+    private var form = PetForm.COCOON
     private val frames = HashMap<String, Bitmap>()
     init {
         contentDescription = "Digi, tu compañero de estudio"
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     }
-    fun update(phase: Phase, mode: Mode, nextMood: Mood = Mood.NORMAL, lookToward: Int = 0, reduceMotion: Boolean = false) {
+    fun update(phase: Phase, mode: Mode, nextMood: Mood = Mood.NORMAL, lookToward: Int = 0, reduceMotion: Boolean = false, pet: PetForm = PetForm.COCOON) {
         val t = SystemClock.uptimeMillis() % 2000
         val frame = if (reduceMotion) 0 else when {
             t < 750 -> 0; t < 1250 -> 1; t < 1750 -> 2; else -> 3
         }
-        if (pose != frame || phase != currentPhase || mode != currentMode || mood != nextMood || inward != lookToward) {
-            pose = frame; currentPhase = phase; currentMode = mode; mood = nextMood; inward = lookToward
+        if (pose != frame || phase != currentPhase || mode != currentMode || mood != nextMood || inward != lookToward || form != pet) {
+            pose = frame; currentPhase = phase; currentMode = mode; mood = nextMood; inward = lookToward; form = pet
             invalidate()
         }
     }
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val unit = (min(width, height) / 32).coerceAtLeast(1)
-        val x0 = (width - 32 * unit) / 2f
-        val y0 = (height - 32 * unit) / 2f
-        val key = "$pose/$currentPhase/$currentMode/$mood/$inward"
+        val size = if(form == PetForm.COCOON) 32 else 48
+        val unit = min(width, height).let { if (it < size) it.toFloat()/size else (it/size).toFloat() }
+        val x0 = (width - size * unit) / 2f
+        val y0 = (height - size * unit) / 2f
+        val key = "$form/$pose/$currentPhase/$currentMode/$mood/$inward"
         // Cache only a small number of frames to avoid repeated allocations.
         if (frames.size >= 40 && !frames.containsKey(key)) frames.clear()
-        val bitmap = frames.getOrPut(key) { makeFrame(pose.coerceAtLeast(0)) }
-        canvas.drawBitmap(bitmap, null, RectF(x0,y0,x0+32*unit,y0+32*unit), paint)
+        val bitmap = frames.getOrPut(key) {
+            if(form == PetForm.COCOON) makeFrame(pose.coerceAtLeast(0))
+            else EvolutionArt.frame(form,pose.coerceAtLeast(0),mood,inward,
+                currentPhase==Phase.REST && currentMode==Mode.RUNNING && mood==Mood.NORMAL,
+                currentPhase==Phase.FOCUS && currentMode==Mode.RUNNING && mood==Mood.NORMAL)
+        }
+        canvas.drawBitmap(bitmap, null, RectF(x0,y0,x0+size*unit,y0+size*unit), paint)
     }
     private fun makeFrame(frame: Int): Bitmap {
         val bitmap = Bitmap.createBitmap(32,32,Bitmap.Config.ARGB_8888)

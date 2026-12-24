@@ -44,7 +44,7 @@ class TimerRepository(private val storage: SnapshotStorage, initial: () -> State
  * A storage adapter can use a single transactional row for the prototype, then migrate to tables. */
 object SnapshotCodec {
     private const val MAGIC = 0x44494749 // DIGI
-    private const val VERSION = 2
+    private const val VERSION = 3
     private const val MAX_ITEMS = 1_000_000
 
     fun encode(s: State): ByteArray {
@@ -67,6 +67,7 @@ object SnapshotCodec {
                 out.writeInt(it.fromMinutes); out.writeInt(it.toMinutes)
                 it.evidence.forEach { id -> out.uuid(id) }
             }
+            out.writeUTF(s.pet.form.name); out.optional(s.pet.evolvedWallMs) { out.writeLong(it) }
         }
         return bytes.toByteArray()
     }
@@ -92,9 +93,10 @@ object SnapshotCodec {
                 val adaptation = if (version >= 2) Adaptation(input.count(), input.optional {
                     FocusProposal(input.readInt(), input.readInt(), List(3) { input.uuid() })
                 }) else Adaptation(records.size) // do not retroactively use pre-adaptation samples
+                val pet = if (version >= 3) Pet(PetForm.valueOf(input.readUTF()), input.optional { input.readLong() }) else Pet()
                 require(input.read() == -1) { "Unexpected snapshot data" }
                 return State(stage, phase, settings, active, pending, journey, previous, skip,
-                    closed, records, processed, revision, draft, origin, adaptation)
+                    closed, records, processed, revision, draft, origin, adaptation, pet)
             }
         } catch (error: Exception) {
             // Preserve the original bytes. The UI can show a recovery message rather than discard history.

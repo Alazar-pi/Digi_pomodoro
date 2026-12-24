@@ -133,3 +133,15 @@ la notificación, el ajuste visual y la duración de batería en el dispositivo.
 - Diseño visual todavía requiere verificación en esfera física; no se
   fuerza pantalla siempre activa. La vibración depende de notificaciones
   autorizadas. La reacción por puntuación y tendencia es provisional.
+
+### Corte C — 0.3-dev.4: evolución
+- Cuatro diseños originales: capullo de 32×32 y tres formas de 48×48,
+  reinterpretaciones simplificadas de los conceptos elegidos A2/B3/C3.
+- Siete fechas locales distintas con al menos cuatro horas de focos completos
+  declarados productivos. Excluye legado, incompletos, improductivos y
+  descansos. Elección de una de tres formas con RNG uniforme; se persiste
+  en la misma transacción que la evaluación y no se vuelve a sortear.
+- Codec v3 migra v1/v2 sin pérdida. La transición visual es breve y
+  decorativa; la forma persistida prevalece tras reiniciar.
+- Pruebas de reloj y revisión de sprites físicos aplazadas al final,
+  incluyendo autonomía, vibración, legibilidad, gestos y recuperación.
