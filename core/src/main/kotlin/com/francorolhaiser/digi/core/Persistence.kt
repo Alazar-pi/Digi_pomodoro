@@ -1,0 +1,139 @@
+package com.francorolhaiser.digi.core
+
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.IOException
+import java.util.UUID
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/** Implementations must replace the entire snapshot atomically, or throw without changing it.
+ * No Java object deserialization or reset-on-corruption. */
+interface SnapshotStorage {
+    fun read(): ByteArray?
+    @Throws(IOException::class)
+    fun replace(bytes: ByteArray)
+}
+
+/** Storage writes precede publication and completion effects. One repository per local database. */
+class TimerRepository(private val storage: SnapshotStorage, initial: () -> State = { State() }) {
+    private val current = MutableStateFlow(storage.read()?.let(SnapshotCodec::decode) ?: initial())
+    val state: StateFlow<State> = current.asStateFlow()
+
+    init {
+        // A migration/default state is committed before exposing a usable repository.
+        if (storage.read() == null) storage.replace(SnapshotCodec.encode(current.value))
+    }
+
+    @Synchronized
+    fun dispatch(event: Event, sample: Sample): Transition {
+        val result = Reducer.apply(current.value, event, sample)
+        if (result.state != current.value) {
+            storage.replace(SnapshotCodec.encode(result.state))
+            current.value = result.state
+        }
+        return result
+    }
+}
+
+/** Versioned representation of the aggregate; enum names rather than ordinal values.
+ * A storage adapter can use a single transactional row for the prototype, then migrate to tables. */
+object SnapshotCodec {
+    private const val MAGIC = 0x44494749 // DIGI
+    private const val VERSION = 1
+    private const val MAX_ITEMS = 1_000_000
+
+    fun encode(s: State): ByteArray {
+        val bytes = ByteArrayOutputStream()
+        DataOutputStream(bytes).use { out ->
+            out.writeInt(MAGIC); out.writeInt(VERSION)
+            out.writeUTF(s.stage.name); out.writeUTF(s.readyPhase.name)
+            out.writeInt(s.settings.focusMinutes); out.writeInt(s.settings.restMinutes)
+            out.optional(s.active) { out.session(it) }
+            out.uuidOrNull(s.pending); out.uuidOrNull(s.journey); out.uuidOrNull(s.previousFocus)
+            out.writeBoolean(s.canSkipRest)
+            out.optional(s.closedWallMs) { out.writeLong(it) }
+            out.writeInt(s.records.size); s.records.forEach { out.record(it) }
+            out.writeInt(s.processed.size); s.processed.forEach { out.uuid(it) }
+            out.writeLong(s.revision)
+            out.optional(s.draft) { out.draft(it) }
+            out.writeUTF(s.origin.name)
+        }
+        return bytes.toByteArray()
+    }
+
+    fun decode(bytes: ByteArray): State {
+        try {
+            DataInputStream(ByteArrayInputStream(bytes)).use { input ->
+                require(input.readInt() == MAGIC) { "Snapshot magic mismatch" }
+                require(input.readInt() == VERSION) { "Unsupported snapshot version; migration required" }
+                val stage = Stage.valueOf(input.readUTF()); val phase = Phase.valueOf(input.readUTF())
+                val settings = Settings(input.readInt(), input.readInt())
+                val active = input.optional { input.session() }
+                val pending = input.uuidOrNull(); val journey = input.uuidOrNull()
+                val previous = input.uuidOrNull(); val skip = input.readBoolean()
+                val closed = input.optional { input.readLong() }
+                val records = List(input.count()) { input.record() }
+                require(records.distinctBy { it.id }.size == records.size) { "Duplicate record UUID" }
+                val processed = List(input.count()) { input.uuid() }.toSet()
+                val revision = input.readLong()
+                val draft = input.optional { input.draft() }
+                val origin = Origin.valueOf(input.readUTF())
+                require(input.read() == -1) { "Unexpected snapshot data" }
+                return State(stage, phase, settings, active, pending, journey, previous, skip,
+                    closed, records, processed, revision, draft, origin)
+            }
+        } catch (error: Exception) {
+            // Preserve the original bytes. The UI can show a recovery message rather than discard history.
+            throw IOException("No se pudo leer el estado de Digi", error)
+        }
+    }
+
+    private fun DataOutputStream.uuid(id: UUID) { writeLong(id.mostSignificantBits); writeLong(id.leastSignificantBits) }
+    private fun DataInputStream.uuid() = UUID(readLong(), readLong())
+    private fun DataOutputStream.uuidOrNull(id: UUID?) = optional(id) { uuid(it) }
+    private fun DataInputStream.uuidOrNull() = optional { uuid() }
+    private fun <T> DataOutputStream.optional(value: T?, write: (T) -> Unit) {
+        writeBoolean(value != null)
+        if (value != null) write(value)
+    }
+    private fun <T> DataInputStream.optional(read: () -> T): T? = if (readBoolean()) read.invoke() else null
+    private fun DataInputStream.count(): Int = readInt().also { require(it in 0..MAX_ITEMS) }
+
+    private fun DataOutputStream.sample(s: Sample) {
+        writeLong(s.wallMs); writeLong(s.elapsedMs); optional(s.bootId) { writeUTF(it) }; writeUTF(s.zone)
+    }
+    private fun DataInputStream.sample() = Sample(readLong(), readLong(), optional { readUTF() }, readUTF())
+    private fun DataOutputStream.session(s: Session) {
+        uuid(s.id); uuid(s.journey); writeUTF(s.phase.name); writeLong(s.plannedMs)
+        writeLong(s.startedWallMs); writeUTF(s.zone); writeUTF(s.localDate); uuidOrNull(s.previousFocus)
+        writeLong(s.remainingMs); sample(s.checkpoint); writeUTF(s.origin.name)
+    }
+    private fun DataInputStream.session() = Session(uuid(), uuid(), Phase.valueOf(readUTF()), readLong(),
+        readLong(), readUTF(), readUTF(), uuidOrNull(), readLong(), sample(), Origin.valueOf(readUTF()))
+    private fun DataOutputStream.evaluation(e: Evaluation) {
+        writeUTF(e.worked.name); optional(e.score) { writeInt(it) }; optional(e.canContinue) { writeBoolean(it) }
+    }
+    private fun DataInputStream.evaluation() = Evaluation(Worked.valueOf(readUTF()),
+        optional { readInt() }, optional { readBoolean() })
+    private fun DataOutputStream.draft(d: EvaluationDraft) {
+        optional(d.worked) { writeUTF(it.name) }; optional(d.score) { writeInt(it) }
+        optional(d.canContinue) { writeBoolean(it) }
+    }
+    private fun DataInputStream.draft() = EvaluationDraft(optional { Worked.valueOf(readUTF()) },
+        optional { readInt() }, optional { readBoolean() })
+    private fun DataOutputStream.record(r: Record) {
+        uuid(r.id); uuid(r.journey); writeUTF(r.phase.name); writeLong(r.plannedMs); writeLong(r.activeMs)
+        writeLong(r.startedWallMs); writeLong(r.endedWallMs); writeUTF(r.zone); writeUTF(r.localDate)
+        uuidOrNull(r.previousFocus); writeUTF(r.status.name); optional(r.evaluation) { evaluation(it) }
+        optional(r.activity) { writeUTF(it.name) }; writeBoolean(r.restAnswered); uuidOrNull(r.nextFocus)
+        writeUTF(r.origin.name); writeLong(r.revision)
+    }
+    private fun DataInputStream.record() = Record(uuid(), uuid(), Phase.valueOf(readUTF()), readLong(), readLong(),
+        readLong(), readLong(), readUTF(), readUTF(), uuidOrNull(), Status.valueOf(readUTF()),
+        optional { evaluation() }, optional { Activity.valueOf(readUTF()) }, readBoolean(), uuidOrNull(),
+        Origin.valueOf(readUTF()), readLong())
+}
