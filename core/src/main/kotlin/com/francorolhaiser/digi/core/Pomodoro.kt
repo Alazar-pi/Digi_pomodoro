@@ -10,7 +10,7 @@ enum class Phase { FOCUS, REST }
 enum class Stage { READY, FOCUS, PAUSED_FOCUS, EVALUATION, REST, PAUSED_REST, REST_EVALUATION }
 enum class Status { COMPLETE, EARLY, CANCELLED, SKIPPED }
 enum class Worked { YES, NO, OMITTED }
-enum class Activity { SWEEP, TIDY, SLEEP, PHONE, WHATSAPP, TIKTOK, WALK, OTHER }
+enum class Activity { SWEEP, TIDY, SLEEP, PHONE, WHATSAPP, TIKTOK, WALK, OTHER, MUSIC, NOTHING }
 enum class Origin { WEAR, PHONE }
 data class Settings(val focusMinutes: Int = 25, val restMinutes: Int = 5) {
     init { require(focusMinutes in 10..90 && restMinutes in 1..30) }

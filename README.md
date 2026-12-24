@@ -145,3 +145,25 @@ la notificación, el ajuste visual y la duración de batería en el dispositivo.
   decorativa; la forma persistida prevalece tras reiniciar.
 - Pruebas de reloj y revisión de sprites físicos aplazadas al final,
   incluyendo autonomía, vibración, legibilidad, gestos y recuperación.
+
+### Corte D inicial — teléfono y sincronización local (0.3-dev.5)
+- Módulo phone: historial SQLite por UUID/revisión/origen, filtro 7/28/mes,
+  minutos efectivos versus temporizador, concentración media y gráfico.
+  Sin timer propio ni datos ficticios. Diario de hallazgos pendiente de P6.
+- Transportes Data Layer evaluados: DataClient puede respaldar datos en
+  Google Cloud, incompatible con el requisito de no enviar historial a
+  servidores. Se elige RFCOMM Bluetooth seguro y directo, sin INTERNET ni
+  ubicación, solo dispositivos vinculados y elegidos por el usuario.
+  Referencias: https://developer.android.com/training/wearables/data/client-types
+  y https://developer.android.com/develop/connectivity/bluetooth/connect-bluetooth-devices
+- Protocolo binario v1 con límites, UUID de la instalación receptora,
+  lotes de registros finalizados, acuses y reintentos; el wearable es
+  prioritario ante conflictos y no se transmite el temporizador activo.
+  Acuses en SQLite antes de avanzar cola; recepción atómica e idempotente.
+  Un borrado local en teléfono rota su generación para poder recibir
+  historial de nuevo. No elimina los registros del reloj.
+- Primer transporte solo mientras ambas apps están visibles; el reloj
+  reintenta cada minuto y tras evaluación. No afirmar sincronización
+  en segundo plano ni compatibilidad Galaxy Watch4 hasta verificar.
+  Pendientes: integración de hallazgos teléfono→reloj, robustecer
+  reanudación/reconexión fuera de primer plano y pruebas físicas.

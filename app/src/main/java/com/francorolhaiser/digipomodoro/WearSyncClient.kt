@@ -1,0 +1,74 @@
+package com.francorolhaiser.digipomodoro
+
+import android.bluetooth.*
+import android.content.*
+import android.database.sqlite.*
+import com.francorolhaiser.digi.core.*
+import java.io.*
+import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+private class SyncReceipts(context:Context):SQLiteOpenHelper(context,"digi_sync_acks.db",null,1){
+    override fun onCreate(db:SQLiteDatabase){db.execSQL("CREATE TABLE receipts (peer TEXT NOT NULL, id TEXT NOT NULL, origin TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(peer,id,origin))")}
+    override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int){throw IOException("Receipt schema incompatible")}
+    fun read(peer:UUID):List<RecordAck> = readableDatabase.query("receipts",arrayOf("id","origin","revision"),"peer=?",arrayOf(peer.toString()),null,null,null).use{c->
+        buildList{while(c.moveToNext())add(RecordAck(UUID.fromString(c.getString(0)),Origin.valueOf(c.getString(1)),c.getLong(2)))}
+    }
+    fun store(peer:UUID,acks:List<RecordAck>){
+        val db=writableDatabase
+        db.beginTransaction()
+        try{
+            acks.forEach{a->
+                db.execSQL("INSERT OR IGNORE INTO receipts(peer,id,origin,revision) VALUES(?,?,?,?)",arrayOf<Any>(peer.toString(),a.id.toString(),a.origin.name,a.revision))
+                db.execSQL("UPDATE receipts SET revision=? WHERE peer=? AND id=? AND origin=? AND revision<?",arrayOf<Any>(a.revision,peer.toString(),a.id.toString(),a.origin.name,a.revision))
+            }
+            db.setTransactionSuccessful()
+        }finally{db.endTransaction()}
+    }
+}
+/** Wear is authoritative. A successful receipt advances only the matching record revision.
+ * No transport runs while Activity is paused in this first cut. */
+internal class WearSyncClient(private val context:Context,private val notify:(String)->Unit){
+    @Volatile private var generation=0
+    @Volatile private var active=false
+    @Volatile private var socket:BluetoothSocket?=null
+    private val watchdog=Executors.newSingleThreadScheduledExecutor()
+    @Synchronized fun stop(){generation++;runCatching{socket?.close()};socket=null}
+    fun dispose(){stop();watchdog.shutdownNow()}
+    @Synchronized fun trySync(address:String){
+        if(active)return
+        active=true;val token=generation
+        Thread({
+            try{
+                val adapter=context.getSystemService(BluetoothManager::class.java).adapter
+                val device=adapter?.bondedDevices?.firstOrNull{it.address==address}
+                if(adapter==null || !adapter.isEnabled || device==null)return@Thread
+                val s=device.createRfcommSocketToServiceRecord(LocalSyncProtocol.SERVICE_UUID)
+                synchronized(this){if(token!=generation){s.close();return@Thread};socket=s}
+                s.use{
+                    val timeout=watchdog.schedule({runCatching{s.close()}},40,TimeUnit.SECONDS)
+                    try{
+                        s.connect()
+                        val input=DataInputStream(s.inputStream);val output=DataOutputStream(s.outputStream)
+                        val peer=LocalSyncProtocol.readHello(input)
+                        val db=SyncReceipts(context)
+                        try{
+                            repeat(256){
+                                if(token!=generation)return@use
+                                val batch=HistorySync.nextBatch(WearEngine.snapshot(context).records,db.read(peer))
+                                if(batch.isEmpty()){LocalSyncProtocol.send(output,byteArrayOf());notify("Historial sincronizado");return@use}
+                                LocalSyncProtocol.send(output,SnapshotCodec.encodeRecordBatch(batch))
+                                val acks=AckCodec.decode(LocalSyncProtocol.read(input))
+                                require(acks.all{a->batch.any{r->a.id==r.id && a.origin==r.origin && a.revision==r.revision}})
+                                db.store(peer,acks)
+                                if(acks.size!=batch.size){LocalSyncProtocol.send(output,byteArrayOf());notify("Hay un conflicto de registros");return@use}
+                            }
+                        }finally{db.close()}
+                    }finally{timeout.cancel(false)}
+                }
+            }catch(_:Exception){/* offline: durable records and receipts allow a later retry */}
+            finally{synchronized(this){active=false;socket=null}}
+        },"Digi-wear-sync").start()
+    }
+}

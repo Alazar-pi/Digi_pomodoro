@@ -332,5 +332,56 @@ fun main() {
         check(Reducer.apply(evaluated,e,time(60,start)).state==evaluated)
         check(SnapshotCodec.decode(SnapshotCodec.encode(evaluated))==evaluated)
     }
+    test("sync record wire round trip excludes timer and rejects malformed batches") {
+        val rated=runBlock(State(),0,Evaluation(Worked.YES,7,false))
+        val records=rated.records
+        val bytes=SnapshotCodec.encodeRecordBatch(records)
+        check(SnapshotCodec.decodeRecordBatch(bytes)==records)
+        check(runCatching{SnapshotCodec.decodeRecordBatch(bytes+byteArrayOf(0))}.isFailure)
+        check(runCatching{SnapshotCodec.decodeRecordBatch(bytes.copyOf(5))}.isFailure)
+        check(runCatching{SnapshotCodec.encodeRecordBatch(List(65){records.first().copy(id=UUID(5,it.toLong()))})}.isFailure)
+    }
+    test("sync idempotence, order, wearable authority and outdated updates") {
+        val original=runBlock(State(),0,Evaluation(Worked.YES,7,false)).records.single()
+        val phone=original.copy(origin=Origin.PHONE,revision=99)
+        val newer=original.copy(revision=original.revision+1)
+        val distinct=original.copy(id=UUID(9,9))
+        val m=HistorySync.merge(listOf(phone),listOf(original,distinct))
+        check(m.records==listOf(original,distinct))
+        check(HistorySync.merge(m.records,listOf(original,distinct)).records==m.records)
+        val changed=HistorySync.merge(m.records,listOf(newer))
+        check(changed.records==listOf(newer,distinct))
+        check(HistorySync.merge(changed.records,listOf(original)).records==changed.records)
+        check(HistorySync.merge(changed.records,listOf(phone)).records==changed.records)
+        val conflict=HistorySync.merge(changed.records,listOf(newer.copy(activeMs=0)))
+        check(conflict.conflicts==setOf(original.id) && conflict.acknowledged.isEmpty())
+    }
+    test("offline outbox waits for finalized evaluation and retries until ack covers revision") {
+        val pending=focusDone().records.single()
+        check(HistorySync.nextBatch(listOf(pending),emptyList()).isEmpty())
+        val final=pending.copy(evaluation=Evaluation(Worked.YES,8,true),revision=1)
+        check(HistorySync.nextBatch(listOf(final),emptyList())==listOf(final))
+        check(HistorySync.nextBatch(listOf(final),listOf(RecordAck(final.id,final.origin,0)))==listOf(final))
+        check(HistorySync.nextBatch(listOf(final),listOf(RecordAck(final.id,Origin.PHONE,2)))==listOf(final))
+        val receipts=listOf(RecordAck(final.id,final.origin,1))
+        check(HistorySync.nextBatch(listOf(final),receipts).isEmpty())
+        check(AckCodec.decode(AckCodec.encode(receipts))==receipts)
+        check(runCatching{AckCodec.decode(AckCodec.encode(receipts)+byteArrayOf(0))}.isFailure)
+        check(runCatching{SnapshotCodec.decodeRecordBatch(SnapshotCodec.encodeRecordBatch(listOf(final.copy(localDate="not-a-date"))))}.isFailure)
+    }
+    test("local Bluetooth protocol hello, frame boundaries and malformed length") {
+        val bytes=java.io.ByteArrayOutputStream()
+        val out=java.io.DataOutputStream(bytes)
+        val generation=UUID(1,42)
+        LocalSyncProtocol.hello(out,generation)
+        LocalSyncProtocol.send(out,byteArrayOf(1,2,3))
+        LocalSyncProtocol.send(out,byteArrayOf())
+        val input=java.io.DataInputStream(java.io.ByteArrayInputStream(bytes.toByteArray()))
+        check(LocalSyncProtocol.readHello(input)==generation)
+        check(LocalSyncProtocol.read(input).contentEquals(byteArrayOf(1,2,3)))
+        check(LocalSyncProtocol.read(input).isEmpty())
+        check(runCatching{LocalSyncProtocol.read(java.io.DataInputStream(java.io.ByteArrayInputStream(byteArrayOf(-1,-1,-1,-1))))}.isFailure)
+        check(runCatching{LocalSyncProtocol.read(java.io.DataInputStream(java.io.ByteArrayInputStream(byteArrayOf(0,0,0,3,1))))}.isFailure)
+    }
     println("PASSED: $passed core scenarios")
 }

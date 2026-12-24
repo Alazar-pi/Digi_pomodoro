@@ -37,7 +37,7 @@ jobs:
           test -f "$sdk/platforms/android-35/android.jar"
       - uses: gradle/actions/setup-gradle@v4
       - name: Unit tests and test build
-        run: ./gradlew --no-daemon :core:test :app:testDebugUnitTest :app:assembleDebug
+        run: ./gradlew --no-daemon :core:test :app:testDebugUnitTest :app:assembleDebug :phone:testDebugUnitTest :phone:assembleDebug
       - name: Upload reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -52,4 +52,10 @@ jobs:
         with:
           name: wear-debug-CI-only-not-beta-update
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - name: Upload phone CI-only APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: phone-debug-CI-only-not-beta-update
+          path: phone/build/outputs/apk/debug/phone-debug.apk
           if-no-files-found: error

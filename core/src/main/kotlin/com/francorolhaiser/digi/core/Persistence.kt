@@ -104,6 +104,38 @@ object SnapshotCodec {
         }
     }
 
+    /** Bounded sync payload: no settings, active timers, drafts, or processed event IDs on the wire. */
+    fun encodeRecordBatch(records: List<Record>): ByteArray {
+        require(records.size in 1..64 && records.distinctBy { it.id }.size == records.size)
+        val bytes = ByteArrayOutputStream()
+        DataOutputStream(bytes).use { out ->
+            out.writeInt(0x44475231) // DGR1
+            out.writeInt(1)
+            out.writeInt(records.size)
+            records.forEach { out.record(it) }
+        }
+        return bytes.toByteArray().also { require(it.size <= 65_536) }
+    }
+
+    fun decodeRecordBatch(bytes: ByteArray): List<Record> {
+        require(bytes.size <= 65_536)
+        DataInputStream(ByteArrayInputStream(bytes)).use { input ->
+            require(input.readInt() == 0x44475231 && input.readInt() == 1)
+            val count = input.readInt()
+            require(count in 1..64)
+            val records = List(count) { input.record().also { record ->
+                require(record.plannedMs in 1..(if (record.phase == Phase.FOCUS) 90 else 30)*MINUTE)
+                require(record.startedWallMs >= 0 && record.endedWallMs >= 0)
+                require(record.zone.length <= 128 && record.localDate.length == 10)
+                java.time.ZoneId.of(record.zone)
+                java.time.LocalDate.parse(record.localDate)
+            } }
+            require(records.distinctBy { it.id }.size == records.size)
+            require(input.read() == -1)
+            return records
+        }
+    }
+
     private fun DataOutputStream.uuid(id: UUID) { writeLong(id.mostSignificantBits); writeLong(id.leastSignificantBits) }
     private fun DataInputStream.uuid() = UUID(readLong(), readLong())
     private fun DataOutputStream.uuidOrNull(id: UUID?) = optional(id) { uuid(it) }

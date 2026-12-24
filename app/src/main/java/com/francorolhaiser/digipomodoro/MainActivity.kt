@@ -2,6 +2,7 @@ package com.francorolhaiser.digipomodoro
 
 import android.Manifest
 import android.app.Activity
+import android.bluetooth.BluetoothManager
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
@@ -79,6 +80,10 @@ class MainActivity : Activity() {
     private var typedLabel: TextView? = null
     private var fullQuestion = ""
     private var overlay: AlertDialog? = null
+    private lateinit var sync:WearSyncClient
+    private var lastSync=0L
+    private var syncStatus="Sin teléfono seleccionado"
+    private val syncPrefs get()=getSharedPreferences("local_sync",MODE_PRIVATE)
     private val evaluation get() = state.stage == Stage.EVALUATION || state.stage == Stage.REST_EVALUATION
     private val phase get() = state.active?.phase ?: when (state.stage) {
         Stage.EVALUATION -> CorePhase.FOCUS
@@ -95,12 +100,14 @@ class MainActivity : Activity() {
                 state = WearEngine.reconcile(this@MainActivity)
                 showState()
                 animateDialogue()
+                maybeSync()
             } catch (e: Exception) { showError(); return }
             handler.postDelayed(this, 250L)
         }
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        sync=WearSyncClient(this){status->runOnUiThread{syncStatus=status}}
         TimerStore.createChannel(this)
         reduceMotion = getPreferences(MODE_PRIVATE).getBoolean("reduceMotion", false)
         reload()
@@ -120,7 +127,31 @@ class MainActivity : Activity() {
     override fun onPause() {
         handler.removeCallbacks(tick)
         finishTyping()
+        if(::sync.isInitialized)sync.stop()
         super.onPause()
+    }
+    override fun onDestroy(){if(::sync.isInitialized)sync.dispose();super.onDestroy()}
+    private fun syncPermitted()=Build.VERSION.SDK_INT<31 || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)==PackageManager.PERMISSION_GRANTED
+    private fun maybeSync(force:Boolean=false){
+        if(!::sync.isInitialized || !syncPermitted())return
+        val address=syncPrefs.getString("phone",null)?:return
+        val now=SystemClock.elapsedRealtime()
+        if(force || lastSync==0L || now-lastSync>=60_000){
+            lastSync=now;sync.trySync(address)
+        }
+    }
+    private fun choosePhone(){
+        if(!syncPermitted()){requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT),13);return}
+        val devices=runCatching{getSystemService(BluetoothManager::class.java).adapter?.bondedDevices?.toList().orEmpty()}.getOrDefault(emptyList())
+        if(devices.isEmpty()){Toast.makeText(this,"No hay teléfonos vinculados",Toast.LENGTH_SHORT).show();return}
+        overlay=AlertDialog.Builder(this).setTitle("Selecciona teléfono").setItems(devices.map{runCatching{it.name?:it.address}.getOrDefault(it.address)}.toTypedArray()){_,i->
+            sync.stop();syncPrefs.edit().putString("phone",devices[i].address).apply()
+            syncStatus="Buscando teléfono";lastSync=0L;maybeSync(true)
+        }.setNegativeButton("Cancelar",null).show()
+    }
+    override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
+        super.onRequestPermissionsResult(requestCode,permissions,grantResults)
+        if(requestCode==13 && syncPermitted() && screen=="timer")choosePhone()
     }
     private fun reload() {
         try { state = WearEngine.reconcile(this, reschedule = true); screen = ""; showState() }
@@ -186,6 +217,7 @@ class MainActivity : Activity() {
                 reactionUntil = evolutionStart + 3500
             }
             showState()
+            if(action is Action.Evaluate || action is Action.RestActivity)maybeSync(true)
         } catch (e: Exception) { showError() }
     }
     private fun showState() {
@@ -286,6 +318,13 @@ class MainActivity : Activity() {
             getPreferences(MODE_PRIVATE).edit().putBoolean("reduceMotion", reduceMotion).apply()
             if (screen == "timer") renderTimer()
         }
+        labels.add("Sincronizar teléfono")
+        actions.add {
+            if(syncPrefs.getString("phone",null)==null)choosePhone()
+            else {maybeSync(true);Toast.makeText(this,syncStatus,Toast.LENGTH_SHORT).show()}
+        }
+        labels.add("Cambiar teléfono")
+        actions.add { choosePhone() }
         labels.add("Permisos de alarmas")
         actions.add {
             if (Build.VERSION.SDK_INT >= 31) runCatching {
@@ -449,8 +488,8 @@ class MainActivity : Activity() {
 
     private fun chooseActivity() {
         val values = arrayOf(RestActivity.SWEEP, RestActivity.TIDY, RestActivity.SLEEP, RestActivity.PHONE,
-            RestActivity.WHATSAPP, RestActivity.TIKTOK, RestActivity.WALK, RestActivity.OTHER)
-        val labels = arrayOf("Barrer", "Ordenar", "Dormir", "Mirar el celular", "WhatsApp", "TikTok", "Caminar", "Otra")
+            RestActivity.WHATSAPP, RestActivity.TIKTOK, RestActivity.WALK, RestActivity.MUSIC, RestActivity.NOTHING, RestActivity.OTHER)
+        val labels = arrayOf("Barrer", "Ordenar", "Dormir", "Mirar el celular", "WhatsApp", "TikTok", "Caminar", "Escuchar música", "No hacer nada", "Otra")
         val revision = state.revision
         overlay = AlertDialog.Builder(this).setTitle("Actividad principal").setItems(labels) { _, i ->
             commit(Action.RestActivity(values[i]), revision)
