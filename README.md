@@ -1,0 +1,89 @@
+# Digi Pomodoro · Wear OS · v0.2
+
+App nativa en Kotlin, independiente del teléfono, para un reloj Wear OS
+como el Samsung Galaxy Watch4. Sin internet, cuenta, IA, sensores ni
+permisos de salud.
+
+## Uso
+
+- Digi: criatura pixel art de 16 × 16 con cuatro poses idle; tonos verdes para foco y azules para descanso.
+- Foco: 25 minutos iniciales. Descanso: 5 minutos.
+- Iniciar, pausar, continuar y reiniciar con el botón de flecha circular.
+- El botón inferior cambia la fase cuando el temporizador está listo.
+- Al finalizar una fase, se muestra la siguiente lista para iniciar
+  manualmente; no se encadena un temporizador automáticamente.
+- El icono de ajustes permite cambiar foco (1–90 min) y descanso (1–30 min).
+  La configuración se habilita cuando el temporizador está listo.
+- Se conserva la fase, la duración elegida y el temporizador al cerrar la app.
+- El aviso de fin utiliza una notificación con vibración, si el sistema y
+  los permisos lo permiten. El modo ahorro, No molestar y permisos pueden
+  modificar o retrasar el aviso. Forzar la detención puede cancelar alarmas.
+
+## Instalar desde el teléfono
+
+1. Descarga el APK. El APK está destinado al reloj, no al teléfono.
+2. En reloj y celular, conecta ambos a la misma Wi-Fi.
+3. En el reloj: Ajustes > Acerca del reloj > Información de software.
+   Toca varias veces la versión de software hasta activar las opciones de
+   desarrollador (la ruta puede variar según la versión).
+4. Activa Depuración ADB y Depuración inalámbrica (o Depurar por Wi-Fi).
+5. En el celular instala Bugjaeger Mobile ADB:
+   https://play.google.com/store/apps/details?id=eu.sisik.hackendebug
+6. En Bugjaeger, abre una conexión de red. Si el reloj muestra
+   "Emparejar nuevo dispositivo", usa Pair y después conecta a la IP y
+   puerto de la pantalla principal de depuración inalámbrica (es distinto
+   del puerto de emparejamiento). Si el reloj presenta un único IP:puerto,
+   conéctate directamente y acepta la autorización en el reloj.
+7. Abre Packages > + > seleccionar archivo APK, elige el APK y confirma.
+8. Abre Digi Pomodoro en el reloj y permite las notificaciones. Desactiva
+   la depuración ADB/inalámbrica una vez instalado.
+
+Referencias:
+https://developer.android.com/training/wearables/get-started/debug-wifi
+https://sisik.eu/bugjaeger_faq
+
+## Compilar
+
+Abrir la carpeta en Android Studio con JDK 17 y SDK Android 35. El proyecto
+incluye Gradle Wrapper 8.9. Desde la raíz: `./gradlew assembleDebug`
+(en Windows: `gradlew.bat assembleDebug`). APK en
+`app/build/outputs/apk/debug/app-debug.apk`.
+
+El paquete es com.francorolhaiser.digipomodoro. minSdk 28, targetSdk 34,
+compileSdk 35. El APK v0.2 instalado se firmó con una clave beta privada.
+Para actualizarlo sin desinstalar ni perder datos, debe mantenerse esa firma.
+La clave nunca debe subir a GitHub, tampoco sus contraseñas. Por defecto,
+Gradle usa una firma debug local que no sirve para actualizar la beta instalada.
+Para compilar con la firma beta en un entorno privado, establecer
+`DIGI_KEYSTORE_PATH`, `DIGI_STORE_PASSWORD`, `DIGI_KEY_ALIAS` y
+`DIGI_KEY_PASSWORD` mediante variables de entorno protegidas.
+
+## Arquitectura
+
+- TimerModel.kt: estados y lógica pura.
+- TimerStore.kt: persistencia, alarmas, recuperación y notificación.
+- MainActivity.kt: controles del reloj y anillo de progreso.
+- app/src/test/java/com/francorolhaiser/digipomodoro/TimerModelChecks.kt: pruebas ejecutables de la lógica pura.
+
+Validación realizada: compilación Kotlin, conversión DEX, empaquetado,
+verificación de firma e integridad, y pruebas de la máquina de estados.
+No se ha ejecutado todavía en un Galaxy Watch4 físico; se debe verificar
+la notificación, el ajuste visual y la duración de batería en el dispositivo.
+
+
+## Desarrollo
+
+- `main`: base estable; desarrollar cambios en ramas `feature/...` y revisar
+  las pruebas antes de integrarlos.
+- `./gradlew testDebugUnitTest`: pruebas de Kotlin/JUnit, incluyendo
+  la lógica original del temporizador.
+- GitHub Actions: comprueba los tests y genera un APK debug de CI en cada
+  cambio. **No instalar ese APK sobre la beta firmada existente**: su firma
+  no coincide y la firma debug de CI puede variar entre ejecuciones.
+- Una entrega al reloj requiere una compilación con la clave beta original
+  en entorno privado (y verificación de firma). No subir claves al repositorio.
+- v0.3 aún no implementada: consultar Proyecto Digi en ChatGPT Space,
+  especialmente el plan P0–P7:
+  https://chatgpt.com/space/page_c66ecf9ecafc8191a9f9921158f0f9ba
+- Este repositorio solo contendrá código y pruebas sintéticas; no historial
+  personal de Pomodoros ni telemetría del usuario.
