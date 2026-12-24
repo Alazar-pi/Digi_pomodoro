@@ -22,6 +22,12 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.GestureDetector
+import android.view.MotionEvent
+import android.os.SystemClock
+import android.graphics.Path
+import android.view.accessibility.AccessibilityNodeInfo
+import kotlin.math.hypot
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -41,7 +47,9 @@ import kotlin.math.ceil
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-private val BG = Color.rgb(9, 14, 18)
+private val BG = Color.BLACK
+private val GOLD = Color.rgb(255, 218, 133)
+private val PAUSE_GRAY = Color.rgb(146, 147, 160)
 private val MINT = Color.rgb(119, 231, 185)
 private val BLUE = Color.rgb(136, 193, 255)
 private val WHITE = Color.rgb(239, 245, 245)
@@ -54,10 +62,6 @@ class MainActivity : Activity() {
     private lateinit var phaseLabel: TextView
     private lateinit var timeLabel: TextView
     private lateinit var digi: DigiSprite
-    private lateinit var start: Button
-    private lateinit var finish: Button
-    private lateinit var skip: Button
-    private lateinit var settings: Button
     private lateinit var focusValue: TextView
     private lateinit var restValue: TextView
     private var screen = ""
@@ -65,6 +69,14 @@ class MainActivity : Activity() {
     private var draftRest = 5
     private var state = State()
     private var renderedRevision = -1L
+    private var revealUntil = 0L
+    private var reactionUntil = 0L
+    private var reaction = DigiSprite.Mood.NORMAL
+    private var reduceMotion = false
+    private var typing: Runnable? = null
+    private var typedLabel: TextView? = null
+    private var fullQuestion = ""
+    private var overlay: AlertDialog? = null
     private val evaluation get() = state.stage == Stage.EVALUATION || state.stage == Stage.REST_EVALUATION
     private val phase get() = state.active?.phase ?: when (state.stage) {
         Stage.EVALUATION -> CorePhase.FOCUS
@@ -80,6 +92,7 @@ class MainActivity : Activity() {
             try {
                 state = WearEngine.reconcile(this@MainActivity)
                 showState()
+                animateDialogue()
             } catch (e: Exception) { showError(); return }
             handler.postDelayed(this, 250L)
         }
@@ -87,6 +100,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         TimerStore.createChannel(this)
+        reduceMotion = getPreferences(MODE_PRIVATE).getBoolean("reduceMotion", false)
         reload()
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
@@ -103,6 +117,7 @@ class MainActivity : Activity() {
     }
     override fun onPause() {
         handler.removeCallbacks(tick)
+        finishTyping()
         super.onPause()
     }
     private fun reload() {
@@ -120,7 +135,7 @@ class MainActivity : Activity() {
         }, .20f, .60f, .60f, .16f)
         setContentView(root)
     }
-    private fun color() = if (phase == CorePhase.FOCUS) MINT else BLUE
+    private fun color() = if (state.paused) PAUSE_GRAY else if (phase == CorePhase.FOCUS) GOLD else BLUE
     private fun label(value: String, textSize: Int, tint: Int = WHITE, bold: Boolean = false): TextView =
         TextView(this).apply {
             text = value; setTextColor(tint); gravity = Gravity.CENTER
@@ -149,10 +164,27 @@ class MainActivity : Activity() {
             val prior = state
             state = WearEngine.dispatch(this, action, revision)
             if (state.revision != prior.revision && !evaluation) TimerStore.clearNotification(this)
+            if (action is Action.Evaluate && state.revision != prior.revision) {
+                val score = action.value.score
+                val recent = state.records.filter { it.validFocus }.mapNotNull { it.evaluation?.score }
+                val trend = if (recent.size >= 6) recent.takeLast(3).average() - recent.dropLast(3).takeLast(3).average() else 0.0
+                reaction = when {
+                    action.value.worked == Worked.NO -> DigiSprite.Mood.ENCOURAGE
+                    score == null -> DigiSprite.Mood.NORMAL
+                    score == 10 -> DigiSprite.Mood.CELEBRATE
+                    score >= 8 -> DigiSprite.Mood.HAPPY
+                    score >= 5 && trend > -1 -> if (trend >= 1) DigiSprite.Mood.HAPPY else DigiSprite.Mood.APPROVE
+                    else -> DigiSprite.Mood.ENCOURAGE
+                }
+                reactionUntil = SystemClock.uptimeMillis() + 2500
+            }
             showState()
         } catch (e: Exception) { showError() }
     }
     private fun showState() {
+        if ((evaluation && screen != "evaluate") || ((state.adaptation.proposal != null || state.canSkipRest) && screen != "decision")) {
+            overlay?.dismiss(); overlay = null
+        }
         if (evaluation) {
             if (screen != "evaluate" || renderedRevision != state.revision) evaluationScreen()
         } else if (state.adaptation.proposal != null || state.canSkipRest) {
@@ -165,42 +197,101 @@ class MainActivity : Activity() {
         }
     }
     private fun mainScreen() {
+        val returning = screen == "evaluate" || screen == "decision"
+        finishTyping()
         screen = "timer"
         root = RoundPanel(this, true)
-        phaseLabel = label("", 13, MINT, true)
-        root.place(phaseLabel, .26f, .08f, .48f, .115f)
-        settings = button("⚙", 19) { openSettings() }
-        settings.contentDescription = "Ajustar duración"
-        root.place(settings, .70f, .16f, .145f, .145f)
+        root.contentDescription = "Santuario de Digi. Doble toque en el fondo para iniciar o pausar. Mantén pulsado para abrir el menú. Toca el anillo para ver el tiempo."
+        root.isFocusable = true
         digi = DigiSprite(this)
-        root.place(digi, .28f, .18f, .44f, .28f)
-        timeLabel = label("25:00", 42, WHITE, true)
-        root.place(timeLabel, .15f, .455f, .70f, .15f)
-        start = button("Iniciar", 16, true) {
-            val action = when { state.running -> Action.Pause; state.paused -> Action.Resume; else -> Action.Start }
-            commit(action)
-            if (state.running && !TimerStore.exactAllowed(this)) {
-                Toast.makeText(this, "Los avisos pueden retrasarse sin alarmas exactas", Toast.LENGTH_SHORT).show()
+        root.place(digi, .23f, .19f, .54f, .54f)
+        phaseLabel = label("", 12, WHITE, true)
+        root.place(phaseLabel, .28f, .09f, .44f, .08f)
+        timeLabel = label("", 23, WHITE, true).apply { setBackgroundColor(BG) }
+        root.place(timeLabel, .26f, .70f, .48f, .12f)
+        phaseLabel.visibility = View.INVISIBLE; timeLabel.visibility = View.INVISIBLE
+        fun onRing(e: MotionEvent): Boolean {
+            val d = min(root.width, root.height).toFloat()
+            if (d <= 0f) return false
+            return hypot((e.x-root.width/2f).toDouble(), (e.y-root.height/2f).toDouble()) >= d*.40
+        }
+        val gestures = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent) = true
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (onRing(e)) revealTimer()
+                return true
+            }
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                if (!onRing(e)) toggleTimer() else revealTimer()
+                return true
+            }
+            override fun onLongPress(e: MotionEvent) { if (!onRing(e)) openMenu() }
+        })
+        root.setOnTouchListener { _, event -> gestures.onTouchEvent(event) }
+        root.accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.addAction(AccessibilityNodeInfo.AccessibilityAction(0x01010001, "Iniciar, pausar o continuar"))
+                info.addAction(AccessibilityNodeInfo.AccessibilityAction(0x01010002, "Mostrar tiempo restante"))
+                info.addAction(AccessibilityNodeInfo.AccessibilityAction(0x01010003, "Abrir menú"))
+            }
+            override fun performAccessibilityAction(host: View, action: Int, args: Bundle?): Boolean {
+                when (action) {
+                    0x01010001 -> toggleTimer()
+                    0x01010002 -> revealTimer()
+                    0x01010003 -> openMenu()
+                    else -> return super.performAccessibilityAction(host, action, args)
+                }
+                return true
             }
         }
-        root.place(start, .18f, .61f, .64f, .155f)
-        finish = button("Terminar", 12) { confirmFinish() }
-        finish.contentDescription = "Terminar antes o cancelar"
-        root.place(finish, .20f, .775f, .29f, .135f)
-        skip = button("Saltar", 12) {
-            val revision = state.revision
-            AlertDialog.Builder(this).setTitle("¿Saltar el descanso?")
-                .setPositiveButton("Sí") { _, _ -> commit(Action.SkipRest, revision) }
-                .setNegativeButton("No", null).show()
-        }
-        root.place(skip, .51f, .775f, .29f, .135f)
+        // Digi's touch will be handled by the future comment pool, not the timer.
+        digi.setOnTouchListener { _, _ -> true } // P6: comments; no timer gestures on the creature.
         setContentView(root)
+        if (returning && !reduceMotion) slideSprite(digi, enteringDialogue = false)
         renderedRevision = -1L
+    }
+    private fun revealTimer() {
+        if (screen != "timer") return
+        revealUntil = SystemClock.uptimeMillis() + 5000
+        renderTimer()
+    }
+    private fun toggleTimer() {
+        if (screen != "timer" || evaluation || state.adaptation.proposal != null || state.canSkipRest) return
+        val action = when { state.running -> Action.Pause; state.paused -> Action.Resume; else -> Action.Start }
+        commit(action)
+        if (state.running && !TimerStore.exactAllowed(this)) {
+            Toast.makeText(this, "Los avisos pueden retrasarse sin alarmas exactas", Toast.LENGTH_SHORT).show()
+        }
+    }
+    private fun openMenu() {
+        if (screen != "timer") return
+        val labels = mutableListOf(if (state.running) "Pausar" else if (state.paused) "Continuar" else "Iniciar")
+        val actions = mutableListOf<() -> Unit>({ toggleTimer() })
+        if (state.running || state.paused) {
+            labels.add("Finalizar o cancelar"); actions.add { confirmFinish() }
+        } else {
+            labels.add("Duraciones"); actions.add { openSettings() }
+        }
+        labels.add(if (reduceMotion) "Activar animaciones" else "Reducir animaciones")
+        actions.add {
+            reduceMotion = !reduceMotion
+            getPreferences(MODE_PRIVATE).edit().putBoolean("reduceMotion", reduceMotion).apply()
+            if (screen == "timer") renderTimer()
+        }
+        labels.add("Permisos de alarmas")
+        actions.add {
+            if (Build.VERSION.SDK_INT >= 31) runCatching {
+                startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
+            }
+        }
+        overlay = AlertDialog.Builder(this).setTitle("Digi").setItems(labels.toTypedArray()) { _, i -> actions[i]() }
+            .setNegativeButton("Volver", null).show()
     }
     private fun confirmFinish() {
         if (!state.running && !state.paused) return
         val revision = state.revision
-        AlertDialog.Builder(this).setTitle("¿Finalizar la fase?")
+        overlay = AlertDialog.Builder(this).setTitle("¿Finalizar la fase?")
             .setItems(arrayOf("Terminar antes", "Cancelar fase", "Volver")) { _, index ->
                 if (index == 0) commit(Action.Finish(true), revision)
                 else if (index == 1) commit(Action.Finish(false), revision)
@@ -211,45 +302,92 @@ class MainActivity : Activity() {
         val duration = state.active?.plannedMs ?: state.settings.duration(state.readyPhase)
         val sec = ceil(remaining / 1000.0).toInt()
         timeLabel.text = String.format(Locale.ROOT, "%02d:%02d", sec / 60, sec % 60)
-        digi.update(spritePhase, spriteMode)
+        val now = SystemClock.uptimeMillis()
+        val mood = if (now < reactionUntil) reaction else DigiSprite.Mood.NORMAL
+        digi.update(spritePhase, spriteMode, mood, reduceMotion = reduceMotion)
         root.tint = color()
         root.fraction = (remaining.toDouble() / duration).toFloat().coerceIn(0f, 1f)
         root.invalidate()
-        if (renderedRevision == state.revision) return
-        renderedRevision = state.revision
-        phaseLabel.text = if (phase == CorePhase.FOCUS) "FOCO" else "DESCANSO"
+        phaseLabel.text = if (state.paused) "PAUSA" else if (phase == CorePhase.FOCUS) "FOCO" else "DESCANSO"
         phaseLabel.setTextColor(color())
-        start.background = pill(color())
-        start.text = if (state.running) "Pausar" else if (state.paused) "Continuar" else "Iniciar"
-        settings.isEnabled = state.stage == Stage.READY
-        finish.visibility = if (state.running || state.paused) View.VISIBLE else View.INVISIBLE
-        skip.visibility = if (state.canSkipRest) View.VISIBLE else View.INVISIBLE
-        settings.alpha = if (settings.isEnabled) 1f else .35f
+        val visible = if (now < revealUntil) View.VISIBLE else View.INVISIBLE
+        phaseLabel.visibility = visible; timeLabel.visibility = visible
+        renderedRevision = state.revision
     }
 
-    /** Functional interim questions; the celestial transition, bubbles and typing effect are P3. */
+    private fun finishTyping() {
+        typing?.let { handler.removeCallbacks(it) }; typing = null
+        typedLabel?.let { it.text = fullQuestion; it.setOnClickListener(null); it.isClickable = false }
+        typedLabel = null
+    }
+    private fun question(value: String, size: Int = 16): TextView {
+        finishTyping()
+        val view = label(value, size, WHITE, true)
+        view.setSingleLine(false); view.maxLines = 2
+        view.background = GradientDrawable().apply {
+            setColor(Color.rgb(30,24,39));setStroke(1,Color.rgb(119,90,120))
+            cornerRadius = 12f*resources.displayMetrics.density
+        }
+        val pad = (4*resources.displayMetrics.density).roundToInt()
+        view.setPadding(pad,0,pad,0)
+        if (reduceMotion) return view
+        typedLabel = view; fullQuestion = value; view.text = ""
+        view.contentDescription = value
+        var i = 0
+        val job = object : Runnable {
+            override fun run() {
+                if (typedLabel !== view) return
+                i = (i+1).coerceAtMost(value.length); view.text = value.substring(0,i)
+                if (i < value.length) handler.postDelayed(this,35) else finishTyping()
+            }
+        }
+        typing = job
+        view.setOnClickListener { finishTyping() }
+        handler.post(job)
+        return view
+    }
+    private fun slideSprite(view: View, enteringDialogue: Boolean) {
+        if (reduceMotion) return
+        view.post {
+            if (!view.isAttachedToWindow) return@post
+            val d=min(root.width,root.height).toFloat()
+            view.translationX = if(enteringDialogue) .23f*d else -.23f*d
+            view.translationY = if(enteringDialogue) .24f*d else -.24f*d
+            view.animate().translationX(0f).translationY(0f).setDuration(260).start()
+        }
+    }
+    private var dialogueSprite: DigiSprite? = null
+    private fun animateDialogue() {
+        if (screen != "evaluate" && screen != "decision") return
+        val mood = if (SystemClock.uptimeMillis() < reactionUntil) reaction else DigiSprite.Mood.TALK
+        dialogueSprite?.update(spritePhase, Mode.READY, mood, lookToward = 1, reduceMotion = reduceMotion)
+    }
+    /** Persistent questions with a separate, dismissible text reveal; answers never time out. */
     private fun evaluationScreen() {
+        val entering = screen != "evaluate" && screen != "decision"
+        finishTyping()
         screen = "evaluate"
         renderedRevision = state.revision
         root = RoundPanel(this, false)
         val creature = DigiSprite(this)
-        creature.update(spritePhase, Mode.READY)
-        root.place(creature, .39f, .08f, .22f, .18f)
+        dialogueSprite = creature
+        creature.update(spritePhase, Mode.READY, DigiSprite.Mood.TALK, lookToward = 1, reduceMotion = reduceMotion)
+        root.place(creature, .23f, .07f, .22f, .20f)
         if (state.stage == Stage.REST_EVALUATION) {
-            root.place(label("¿Cómo descansaste?", 16, WHITE, true), .12f, .27f, .76f, .15f)
+            root.place(question("¿Cómo descansaste?", 16), .12f, .27f, .76f, .15f)
             root.place(button("Elegir actividad", 13, true) { chooseActivity() }, .17f, .48f, .66f, .16f)
             root.place(button("Omitir", 13) { commit(Action.RestActivity(null)) }, .29f, .69f, .42f, .14f)
         } else {
             val draft = state.draft ?: EvaluationDraft()
             when {
                 draft.worked != Worked.YES -> {
-                    root.place(label("¿Estuviste trabajando?", 16, WHITE, true), .11f, .27f, .78f, .15f)
+                    root.place(question("¿Estuviste trabajando?", 16), .11f, .27f, .78f, .15f)
                     root.place(button("Sí", 14, true) { commit(Action.SaveDraft(EvaluationDraft(Worked.YES))) }, .15f, .48f, .33f, .16f)
                     root.place(button("No", 14) { commit(Action.Evaluate(Evaluation(Worked.NO))) }, .52f, .48f, .33f, .16f)
                     root.place(button("Omitir", 13) { commit(Action.Evaluate(Evaluation(Worked.OMITTED))) }, .28f, .69f, .44f, .14f)
                 }
                 draft.score == null -> {
-                    root.place(label("Concentración 1–10", 16, WHITE, true), .12f, .27f, .76f, .15f)
+                    root.place(question("Concentración 1–10", 16), .12f, .27f, .76f, .15f)
                     for (i in 1..10) {
                         val col = (i - 1) % 5; val row = (i - 1) / 5
                         root.place(button(i.toString(), 15) {
@@ -259,7 +397,7 @@ class MainActivity : Activity() {
                     root.place(button("Omitir", 12) { commit(Action.Evaluate(Evaluation(Worked.OMITTED))) }, .30f, .76f, .40f, .12f)
                 }
                 else -> {
-                    root.place(label("¿Podías continuar?", 16, WHITE, true), .12f, .27f, .76f, .15f)
+                    root.place(question("¿Podías continuar?", 16), .12f, .27f, .76f, .15f)
                     root.place(button("Sí", 14, true) { commit(Action.Evaluate(Evaluation(Worked.YES, draft.score, true))) }, .15f, .48f, .33f, .16f)
                     root.place(button("No", 14) { commit(Action.Evaluate(Evaluation(Worked.YES, draft.score, false))) }, .52f, .48f, .33f, .16f)
                     root.place(button("Omitir", 12) { commit(Action.Evaluate(Evaluation(Worked.OMITTED))) }, .28f, .69f, .44f, .14f)
@@ -267,32 +405,37 @@ class MainActivity : Activity() {
             }
         }
         setContentView(root)
+        if (entering) slideSprite(creature, enteringDialogue = true)
     }
     /** Decisions are durable, do not auto-dismiss and must be resolved before the next phase. */
     private fun decisionScreen() {
+        val entering = screen != "evaluate" && screen != "decision"
+        finishTyping()
         screen = "decision"
         renderedRevision = state.revision
         val revision = state.revision
         root = RoundPanel(this, false)
         val creature = DigiSprite(this)
-        creature.update(spritePhase, Mode.READY)
-        root.place(creature, .39f, .08f, .22f, .18f)
+        dialogueSprite = creature
+        creature.update(spritePhase, Mode.READY, DigiSprite.Mood.TALK, lookToward = 1, reduceMotion = reduceMotion)
+        root.place(creature, .23f, .07f, .22f, .20f)
         val proposal = state.adaptation.proposal
         if (proposal != null) {
             val title = if (proposal.toMinutes > proposal.fromMinutes) "¡Vas muy bien!" else "Vamos paso a paso"
             root.place(label(title, 17, WHITE, true), .15f, .26f, .70f, .11f)
-            root.place(label("¿Ajustamos el foco?", 14), .14f, .39f, .72f, .10f)
+            root.place(question("¿Ajustamos el foco?", 14), .14f, .39f, .72f, .10f)
             root.place(label("${proposal.fromMinutes} → ${proposal.toMinutes} min", 20, MINT, true), .18f, .50f, .64f, .13f)
             root.place(button("Aceptar", 13, true) { commit(Action.ResolveProposal(true), revision) }, .12f, .68f, .37f, .15f)
             root.place(button("Mantener", 13) { commit(Action.ResolveProposal(false), revision) }, .51f, .68f, .37f, .15f)
         } else {
             root.place(label("No te preocupes", 17, WHITE, true), .15f, .27f, .70f, .12f)
             root.place(label("El siguiente puede ir mejor.", 13), .12f, .40f, .76f, .10f)
-            root.place(label("¿Saltar el descanso?", 15), .14f, .52f, .72f, .11f)
+            root.place(question("¿Saltar el descanso?", 15), .14f, .52f, .72f, .11f)
             root.place(button("Saltar", 13) { commit(Action.SkipRest, revision) }, .14f, .68f, .35f, .15f)
             root.place(button("Descansar", 13, true) { commit(Action.KeepRest, revision) }, .51f, .68f, .35f, .15f)
         }
         setContentView(root)
+        if (entering) slideSprite(creature, enteringDialogue = true)
     }
 
     private fun chooseActivity() {
@@ -300,7 +443,7 @@ class MainActivity : Activity() {
             RestActivity.WHATSAPP, RestActivity.TIKTOK, RestActivity.WALK, RestActivity.OTHER)
         val labels = arrayOf("Barrer", "Ordenar", "Dormir", "Mirar el celular", "WhatsApp", "TikTok", "Caminar", "Otra")
         val revision = state.revision
-        AlertDialog.Builder(this).setTitle("Actividad principal").setItems(labels) { _, i ->
+        overlay = AlertDialog.Builder(this).setTitle("Actividad principal").setItems(labels) { _, i ->
             commit(Action.RestActivity(values[i]), revision)
         }.setNegativeButton("Volver", null).show()
     }
@@ -338,6 +481,8 @@ private class RoundPanel(context: Context, private val drawRing: Boolean) : View
     private data class Position(val x: Float, val y: Float, val w: Float, val h: Float)
     private val positions = mutableListOf<Position>()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val pixelPaint = Paint().apply { isFilterBitmap = false; isAntiAlias = false }
+    private val shrine by lazy { CelestialBackdrop.create() }
     var fraction = 1f
     var tint = MINT
     init { setWillNotDraw(false); setBackgroundColor(BG) }
@@ -372,15 +517,25 @@ private class RoundPanel(context: Context, private val drawRing: Boolean) : View
         super.onDraw(canvas)
         if (!drawRing) return
         val d = min(width,height).toFloat()
+        val x0=(width-d)/2; val y0=(height-d)/2
+        canvas.drawBitmap(shrine,null,RectF(x0,y0,x0+d,y0+d),pixelPaint)
         val inset = d*.036f
         val rect = RectF((width-d)/2+inset, (height-d)/2+inset, (width+d)/2-inset, (height+d)/2-inset)
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = d*.017f
         paint.strokeCap = Paint.Cap.ROUND
-        paint.color = PANEL
+        paint.color = Color.rgb(85,61,92)
         canvas.drawOval(rect, paint)
         paint.color = tint
         if (fraction >= .9999f) canvas.drawOval(rect, paint)
         else if (fraction > 0) canvas.drawArc(rect, -90f, 360f*fraction, false, paint)
+        if(fraction > 0 && fraction < .9999f) {
+            val angle = Math.toRadians(-90.0+360*fraction)
+            val sx = rect.centerX()+rect.width()/2*kotlin.math.cos(angle).toFloat()
+            val sy = rect.centerY()+rect.height()/2*kotlin.math.sin(angle).toFloat()
+            val r = d*.022f
+            val path = Path().apply { moveTo(sx,sy-r);lineTo(sx+r*.4f,sy-r*.4f);lineTo(sx+r,sy);lineTo(sx+r*.4f,sy+r*.4f);lineTo(sx,sy+r);lineTo(sx-r*.4f,sy+r*.4f);lineTo(sx-r,sy);lineTo(sx-r*.4f,sy-r*.4f);close() }
+            paint.style=Paint.Style.FILL; paint.color=tint;canvas.drawPath(path,paint)
+        }
     }
 }

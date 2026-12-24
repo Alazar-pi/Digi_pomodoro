@@ -119,3 +119,17 @@ la notificación, el ajuste visual y la duración de batería en el dispositivo.
   final por decisión de Franco. Mantener las pruebas automáticas en cada
   cambio; main conserva v0.2. La interfaz provisional será reemplazada
   en P3.
+
+### Corte C inicial — santuario visual
+- Fondo negro fijo con estrellas, nubes y templo a escala pixelada. Capullo
+  de 32×32 original, colores marfil/oro y animación ligera por estado.
+- Doble toque fuera de Digi/anillo para iniciar/pausar; toque del anillo
+  muestra tiempo 5 s; mantén pulsado el fondo para abrir menú. El menú
+  también contiene acciones accesibles, duraciones, fin confirmado y
+  reducción de animaciones. El descanso y las evaluaciones no autoencadenan.
+- Preguntas persistentes con globo de texto progresivo y transición del
+  personaje hacia un lateral con mirada al centro. El clic en Digi se
+  reservará a los hallazgos reales de P6.
+- Diseño visual todavía requiere verificación en esfera física; no se
+  fuerza pantalla siempre activa. La vibración depende de notificaciones
+  autorizadas. La reacción por puntuación y tendencia es provisional.
