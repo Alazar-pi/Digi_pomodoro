@@ -29,6 +29,7 @@ class PhoneActivity:Activity() {
     private val muted=Color.rgb(186,174,200)
     private lateinit var store:PhoneHistoryStore
     private lateinit var body:LinearLayout
+    private var previousScroll:ScrollView?=null
     private var period=7
     private lateinit var sync:PhoneSyncServer
     private var syncStatus="Selecciona tu reloj vinculado"
@@ -102,9 +103,12 @@ class PhoneActivity:Activity() {
         body.addView(this,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
     }
     private fun render(){
+        val offset=previousScroll?.scrollY?:0
         val scroll=ScrollView(this).apply{setBackgroundColor(bgColor);isFillViewport=true}
+        previousScroll=scroll
         body=col().apply{setPadding(dp(20),dp(20),dp(20),dp(30))}
         scroll.addView(body);setContentView(scroll)
+        scroll.post{scroll.scrollTo(0,offset)}
         body.addView(text("Digi",32f,gold,true))
         body.addView(text("Tu diario de concentración",15f,muted))
         val filters=row()

@@ -226,3 +226,21 @@ la notificación, el ajuste visual y la duración de batería en el dispositivo.
   validada en hardware. Wear OS controla retorno de pantalla, alarmas y
   tareas en segundo plano. Pendiente verificar permisos, sincronización,
   autonomía y legibilidad en el Galaxy Watch4.
+
+### Candidato 0.3-beta.3 — revisión final de peso y errores
+- Atlas v4 recodificados como PNG indexados con transparencia, comprobados
+  píxel por píxel en RGBA contra beta.2: 426.889 a 120.151 bytes, sin
+  modificaciones artísticas, resolución, anclajes ni tiempos.
+- El reloj consulta el estado cada 500 ms en vez de cada 250 ms; las
+  animaciones conservan su temporización propia. La programación de la
+  tarea Bluetooth se revisa al intentar sincronizar en lugar de cada tick.
+- Reintento tras reabrir la aplicación y cuando otro cliente ocupa el
+  transporte, estado de desconexión explícito y comprobación de generación
+  antes de guardar una respuesta. Un callback de tarea anterior no
+  puede finalizar la tarea nueva ni una conexión vieja borrar su referencia.
+- El teléfono conserva la posición de lectura en actualizaciones y reutiliza
+  el análisis del mismo día si el historial no cambió (caché en memoria,
+  sin schema nuevo). No cambia fórmulas, registros ni evolución.
+- VersionCode 11, firma beta original y protocolo v2 sin cambio.
+- 42 comprobaciones del núcleo y pruebas antiguas ejecutadas de nuevo.
+  La reconexión, autonomía y apariencia física siguen pendientes en hardware.

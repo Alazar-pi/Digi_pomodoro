@@ -42,9 +42,16 @@ internal class PhoneHistoryStore(context: Context):SQLiteOpenHelper(context,"dig
             .put("difference",e.difference).put("low",e.low).put("high",e.high).put("pAdjusted",e.adjustedP?:JSONObject.NULL)
             .put("method",e.method).put("certainty",e.certainty.name).toString()
     }
+    // Avoid repeating the expensive bootstrap when the synchronized history and date
+    // have not changed. Keep a single in-memory snapshot; no new persistent schema.
+    private var analyzedDate:LocalDate?=null
+    private var analyzedRecords:List<Record>?=null
+    private var analyzedPool:List<SpokenFinding> = emptyList()
     @Synchronized fun refreshFindings(today:LocalDate=LocalDate.now()):List<SpokenFinding>{
         val db=writableDatabase
-        val findings=Insights.calculate(read(db),today)
+        val records=read(db)
+        if(analyzedDate==today && analyzedRecords==records)return analyzedPool
+        val findings=Insights.calculate(records,today)
         val existing=diary().associateBy{it.finding.key}
         db.beginTransaction()
         try{
@@ -70,11 +77,13 @@ internal class PhoneHistoryStore(context: Context):SQLiteOpenHelper(context,"dig
             db.setTransactionSuccessful()
         }finally{db.endTransaction()}
         // The historical text remains unchanged in the diary, while speech uses current validated wording.
-        return findings.mapNotNull{f->
+        val pool=findings.mapNotNull{f->
             val unlocked=existing[f.key]?.finding?.unlocked?:today.toString()
             if(LocalDate.parse(unlocked)>today)null else SpokenFinding(f.key,f.text,unlocked,
                 f.validThrough?:today.plusDays(1).toString())
         }
+        analyzedDate=today;analyzedRecords=records;analyzedPool=pool
+        return pool
     }
     private fun read(db:SQLiteDatabase):List<Record> =
         db.query("records",arrayOf("data"),null,null,null,null,"date,rowid").use{ cursor ->
@@ -104,5 +113,6 @@ internal class PhoneHistoryStore(context: Context):SQLiteOpenHelper(context,"dig
         val db=writableDatabase;db.beginTransaction()
         try{db.delete("records",null,null);db.delete("findings",null,null);db.setTransactionSuccessful()}
         finally{db.endTransaction()}
+        analyzedDate=null;analyzedRecords=null;analyzedPool=emptyList()
     }
 }

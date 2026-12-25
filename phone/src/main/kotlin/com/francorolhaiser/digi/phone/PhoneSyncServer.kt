@@ -52,7 +52,8 @@ internal class PhoneSyncServer(private val context:Context,private val history:P
                                     if(bytes.isEmpty()){
                                         val pool=history.refreshFindings()
                                         LocalSyncProtocol.send(output,PoolCodec.encode(pool))
-                                        notify("Sincronizado · $count registros recibidos");return@connectionUse
+                                        if(token==generation)notify("Sincronizado · $count registros recibidos")
+                                        return@connectionUse
                                     }
                                     val batch=SnapshotCodec.decodeRecordBatch(bytes)
                                     if(token!=generation)return@connectionUse
@@ -62,7 +63,7 @@ internal class PhoneSyncServer(private val context:Context,private val history:P
                                 }
                                 notify("Sincronización parcial; continuará al reconectar")
                             }catch(_:Exception){if(token==generation)notify("Conexión interrumpida; se reintentará")}
-                            finally{timeout.cancel(false);connection=null}
+                            finally{timeout.cancel(false);synchronized(this){if(connection===socket)connection=null}}
                         }
                     }
                 }

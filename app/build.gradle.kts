@@ -6,8 +6,8 @@ android {
         applicationId = "com.francorolhaiser.digipomodoro"
         minSdk = 28
         targetSdk = 34
-        versionCode = 10
-        versionName = "0.3-beta.2"
+        versionCode = 11
+        versionName = "0.3-beta.3"
     }
     // The installed beta's signing key stays outside version control.
     val betaKey = providers.environmentVariable("DIGI_KEYSTORE_PATH").orNull

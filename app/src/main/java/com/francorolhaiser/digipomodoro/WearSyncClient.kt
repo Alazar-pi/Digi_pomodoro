@@ -44,7 +44,10 @@ internal class WearSyncClient(private val context:Context,private val notify:(St
             try{
                 val adapter=context.getSystemService(BluetoothManager::class.java).adapter
                 val device=adapter?.bondedDevices?.firstOrNull{it.address==address}
-                if(adapter==null || !adapter.isEnabled || device==null)return@Thread
+                if(adapter==null || !adapter.isEnabled || device==null){
+                    if(token==generation)notify("Bluetooth no disponible")
+                    return@Thread
+                }
                 val s=device.createRfcommSocketToServiceRecord(LocalSyncProtocol.SERVICE_UUID)
                 synchronized(this){if(token!=generation){s.close();return@Thread};socket=s}
                 s.use{
@@ -61,9 +64,14 @@ internal class WearSyncClient(private val context:Context,private val notify:(St
                                 if(batch.isEmpty()){
                                     LocalSyncProtocol.send(output,byteArrayOf())
                                     val pool=PoolCodec.decode(LocalSyncProtocol.read(input))
-                                    check(context.getSharedPreferences("digi_comments",Context.MODE_PRIVATE).edit()
-                                        .putString("pool",android.util.Base64.encodeToString(PoolCodec.encode(pool),android.util.Base64.NO_WRAP)).commit())
-                                    notify("Historial y hallazgos sincronizados");return@use
+                                    synchronized(this){
+                                        // Stop or change of peer may occur while the response was in flight.
+                                        if(token!=generation)return@use
+                                        check(context.getSharedPreferences("digi_comments",Context.MODE_PRIVATE).edit()
+                                            .putString("pool",android.util.Base64.encodeToString(PoolCodec.encode(pool),android.util.Base64.NO_WRAP)).commit())
+                                        notify("Historial y hallazgos sincronizados")
+                                    }
+                                    return@use
                                 }
                                 LocalSyncProtocol.send(output,SnapshotCodec.encodeRecordBatch(batch))
                                 val acks=AckCodec.decode(LocalSyncProtocol.read(input))
@@ -78,7 +86,9 @@ internal class WearSyncClient(private val context:Context,private val notify:(St
                         }finally{db.close()}
                     }finally{timeout.cancel(false)}
                 }
-            }catch(_:Exception){/* offline: durable records and receipts allow a later retry */}
+            }catch(_:Exception){
+                if(token==generation)notify("Sin conexión; se reintentará")
+            }
             finally{synchronized(this){socket=null;globalActive.set(false)};onFinished()}
         },"Digi-wear-sync").start()
         return true

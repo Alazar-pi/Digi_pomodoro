@@ -108,7 +108,7 @@ class MainActivity : Activity() {
                 animateDialogue()
                 maybeSync()
             } catch (e: Exception) { showError(); return }
-            handler.postDelayed(this, 250L)
+            handler.postDelayed(this, 500L)
         }
     }
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -127,6 +127,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         reload()
+        lastSync=0L
         handler.removeCallbacks(tick)
         if (screen != "error") handler.post(tick)
     }
@@ -143,9 +144,13 @@ class MainActivity : Activity() {
         if(!::sync.isInitialized || !syncPermitted())return
         val address=syncPrefs.getString("phone",null)?:return
         val now=SystemClock.elapsedRealtime()
-        WearSyncJob.schedule(this)
         if(force || lastSync==0L || now-lastSync>=60_000){
-            lastSync=now;sync.trySync(address)
+            WearSyncJob.schedule(this)
+            // A background job can hold the Bluetooth client. Retry shortly, not in a tight loop.
+            if(sync.trySync(address)){
+                lastSync=now
+                syncStatus="Sincronizando…"
+            }else lastSync=now-55_000
         }
     }
     private fun choosePhone(){
@@ -153,7 +158,10 @@ class MainActivity : Activity() {
         val devices=runCatching{getSystemService(BluetoothManager::class.java).adapter?.bondedDevices?.toList().orEmpty()}.getOrDefault(emptyList())
         if(devices.isEmpty()){Toast.makeText(this,"No hay teléfonos vinculados",Toast.LENGTH_SHORT).show();return}
         overlay=AlertDialog.Builder(this).setTitle("Selecciona teléfono").setItems(devices.map{runCatching{it.name?:it.address}.getOrDefault(it.address)}.toTypedArray()){_,i->
-            sync.stop();syncPrefs.edit().putString("phone",devices[i].address).apply()
+            sync.stop()
+            if(syncPrefs.getString("phone",null)!=devices[i].address)
+                getSharedPreferences("digi_comments",MODE_PRIVATE).edit().remove("pool").apply()
+            syncPrefs.edit().putString("phone",devices[i].address).apply()
             syncStatus="Buscando teléfono";lastSync=0L;maybeSync(true)
         }.setNegativeButton("Cancelar",null).show()
     }
