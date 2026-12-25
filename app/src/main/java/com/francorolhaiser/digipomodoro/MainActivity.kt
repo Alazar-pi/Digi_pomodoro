@@ -101,7 +101,9 @@ class MainActivity : Activity() {
         override fun run() {
             if (screen == "error") return
             try {
+                val previous = state
                 state = WearEngine.reconcile(this@MainActivity)
+                markCompletion(previous)
                 showState()
                 animateDialogue()
                 maybeSync()
@@ -160,7 +162,7 @@ class MainActivity : Activity() {
         if(requestCode==13 && syncPermitted() && screen=="timer")choosePhone()
     }
     private fun reload() {
-        try { state = WearEngine.reconcile(this, reschedule = true); screen = ""; showState() }
+        try { val previous = state; state = WearEngine.reconcile(this, reschedule = true); markCompletion(previous); screen = ""; showState() }
         catch (e: Exception) { showError() }
     }
     private fun showError() {
@@ -226,6 +228,12 @@ class MainActivity : Activity() {
             if(action is Action.Evaluate || action is Action.RestActivity)maybeSync(true)
         } catch (e: Exception) { showError() }
     }
+    private fun markCompletion(previous: State) {
+        if (state.stage != previous.stage && evaluation) {
+            reaction = DigiSprite.Mood.APPROVE
+            reactionUntil = SystemClock.uptimeMillis() + 1800
+        }
+    }
     private fun showState() {
         if ((evaluation && screen != "evaluate") || ((state.adaptation.proposal != null || state.canSkipRest) && screen != "decision")) {
             overlay?.dismiss(); overlay = null
@@ -251,7 +259,7 @@ class MainActivity : Activity() {
         root.contentDescription = "Santuario de Digi. Doble toque en el fondo para iniciar o pausar. Mantén pulsado para abrir el menú. Toca el anillo para ver el tiempo."
         root.isFocusable = true
         digi = DigiSprite(this)
-        root.place(digi, .23f, .19f, .54f, .54f)
+        root.place(digi, .21f, .16f, .58f, .58f)
         phaseLabel = label("", 12, WHITE, true)
         root.place(phaseLabel, .28f, .09f, .44f, .08f)
         timeLabel = label("", 23, WHITE, true).apply { setBackgroundColor(BG) }
@@ -292,7 +300,7 @@ class MainActivity : Activity() {
                 return true
             }
         }
-        // Digi's touch will be handled by the future comment pool, not the timer.
+        // Digi is reserved for conversation, not the timer.
         digi.setOnClickListener { requestComment() }
         setContentView(root)
         if (returning && !reduceMotion) slideSprite(digi, enteringDialogue = false)
@@ -384,22 +392,34 @@ class MainActivity : Activity() {
                 setBackgroundColor(BG);addView(sample,android.widget.FrameLayout.LayoutParams(size,size,Gravity.CENTER))
             }
             var index=0
-            val moods=DigiSprite.Mood.values()
+            val states=listOf(
+                Triple("Reposo",Phase.FOCUS,Mode.READY),
+                Triple("Concentración",Phase.FOCUS,Mode.RUNNING),
+                Triple("Descanso",Phase.REST,Mode.RUNNING),
+                Triple("Pausa",Phase.FOCUS,Mode.PAUSED),
+                Triple("Conversación",Phase.FOCUS,Mode.READY),
+                Triple("Aprobación",Phase.FOCUS,Mode.READY),
+                Triple("Alegría",Phase.FOCUS,Mode.READY),
+                Triple("Ánimo",Phase.FOCUS,Mode.READY),
+                Triple("Celebración",Phase.FOCUS,Mode.READY))
+            val moods=listOf(DigiSprite.Mood.NORMAL,DigiSprite.Mood.NORMAL,DigiSprite.Mood.NORMAL,
+                DigiSprite.Mood.NORMAL,DigiSprite.Mood.TALK,DigiSprite.Mood.APPROVE,
+                DigiSprite.Mood.HAPPY,DigiSprite.Mood.ENCOURAGE,DigiSprite.Mood.CELEBRATE)
             sample.minimumHeight=size;layout.minimumHeight=size
-            val dialog=AlertDialog.Builder(this).setTitle(names[i]+" · sin guardar").setView(layout)
-                .setPositiveButton("Cambiar gesto",null).setNegativeButton("Cerrar",null).create()
-            val animation=object:Runnable{
-                override fun run(){
-                    if(!dialog.isShowing || !hasWindowFocus() && !sample.isShown)return
-                    sample.update(Phase.FOCUS,Mode.READY,moods[index],reduceMotion=reduceMotion,pet=forms[i])
-                    handler.postDelayed(this,200)
-                }
+            val dialog=AlertDialog.Builder(this).setTitle(names[i]+" · Reposo").setView(layout)
+                .setPositiveButton("Siguiente",null).setNegativeButton("Cerrar",null).create()
+            fun display(){
+                val (title,phase,mode)=states[index]
+                dialog.setTitle(names[i]+" · "+title)
+                sample.update(phase,mode,moods[index],lookToward=if(index==4)1 else 0,
+                    reduceMotion=reduceMotion,pet=forms[i])
             }
             dialog.setOnShowListener{
-                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {index=(index+1)%moods.size}
-                handler.post(animation)
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    index=(index+1)%states.size;display()
+                }
+                display()
             }
-            dialog.setOnDismissListener{handler.removeCallbacks(animation)}
             overlay=dialog;dialog.show()
         }.setNegativeButton("Volver",null).show()
     }
@@ -492,7 +512,7 @@ class MainActivity : Activity() {
         root = RoundPanel(this, false)
         val creature = DigiSprite(this)
         dialogueSprite = creature
-        creature.update(spritePhase, Mode.READY, DigiSprite.Mood.TALK, lookToward = 1, reduceMotion = reduceMotion, pet = displayedPet())
+        creature.update(spritePhase, Mode.READY, if(SystemClock.uptimeMillis()<reactionUntil) reaction else DigiSprite.Mood.TALK, lookToward = 1, reduceMotion = reduceMotion, pet = displayedPet())
         root.place(creature, .23f, .07f, .22f, .20f)
         if (state.stage == Stage.REST_EVALUATION) {
             root.place(question("¿Cómo descansaste?", 16), .12f, .27f, .76f, .15f)
@@ -538,7 +558,7 @@ class MainActivity : Activity() {
         root = RoundPanel(this, false)
         val creature = DigiSprite(this)
         dialogueSprite = creature
-        creature.update(spritePhase, Mode.READY, DigiSprite.Mood.TALK, lookToward = 1, reduceMotion = reduceMotion, pet = displayedPet())
+        creature.update(spritePhase, Mode.READY, if(SystemClock.uptimeMillis()<reactionUntil) reaction else DigiSprite.Mood.TALK, lookToward = 1, reduceMotion = reduceMotion, pet = displayedPet())
         root.place(creature, .23f, .07f, .22f, .20f)
         val proposal = state.adaptation.proposal
         if (proposal != null) {

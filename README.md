@@ -204,3 +204,25 @@ la notificación, el ajuste visual y la duración de batería en el dispositivo.
   real y calibración empírica del análisis. No declarar release final ni
   fusionar main antes de validar. La decisión de Franco es posponer pruebas
   físicas hasta el final, manteniendo comprobaciones automatizadas.
+
+### Candidato 0.3-beta.2 — arte final v4
+- Las cuatro formas usan atlas aprobados de 192×576, 27 celdas de 64×64
+  cada uno, nueve estados, tres dibujos distintos por animación. El orden
+  de filas es reposo, foco, descanso, pausa, conversación, aprobación,
+  alegría, ánimo y celebración. Tiempos originales del paquete v4
+  conservados (idle 0→1→2→1 excepto Ofanim 0→1→2).
+- Exterior negro con transparencia para integrar el santuario (no se
+  recolorean las ilustraciones). Escalado entero sin suavizado, posiciones
+  de los atlas preservadas. Carga por forma y caché de cuatro atlas;
+  solo se solicita repintado al cambiar fotograma si la vista es visible.
+- El menú Vista de prueba recorre las cuatro formas y nueve estados sin
+  cambiar historial, reloj ni evolución real. Pequeña reacción al concluir
+  una fase; se conserva el diálogo y la reacción tras evaluación.
+- Wear y Android actualizados a versionCode 10. Sin migración adicional
+  ni cambios al protocolo v2, manteniendo compatibilidad de firma.
+- Android en este alcance es Digi Diario (historial, estadísticas, diario)
+  y no un temporizador paralelo. No se incorporan LLM, salud ni F10.
+- La versión se entrega para instalación y pruebas físicas, no se declara
+  validada en hardware. Wear OS controla retorno de pantalla, alarmas y
+  tareas en segundo plano. Pendiente verificar permisos, sincronización,
+  autonomía y legibilidad en el Galaxy Watch4.

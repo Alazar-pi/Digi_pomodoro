@@ -112,7 +112,7 @@ fun main() {
         val cancelled = apply(s, Action.Finish(false), time(5))
         val next = apply(cancelled, Action.Start, time(65))
         check(s.journey != next.journey)
-        check(s.active!!.localDate == at.localDate && s.active.zone == at.zone)
+        check(s.active!!.localDate == at.localDate && s.active!!.zone == at.zone)
     }
     test("partial draft survives encoding and decoding") {
         val s = focusDone()
@@ -271,7 +271,7 @@ fun main() {
     test("delay of 60 minutes starts new journey without linking unrelated rest") {
         val focus = runBlock(State(), 0, Evaluation(Worked.YES, 6, false))
         val rest = apply(focus, Action.Start, time(85))
-        check(rest.active!!.journey != focus.journey && rest.active.previousFocus == null)
+        check(rest.active!!.journey != focus.journey && rest.active!!.previousFocus == null)
     }
     fun dayRecords(day: Int, minutes: Int = 240, worked: Boolean = true): List<Record> {
         // Purposely nonconsecutive dates, all synthetic.
@@ -478,6 +478,26 @@ fun main() {
             }
         }
         check(Insights.calculate(records,today).any{it.function==7 && it.evidence.difference>0})
+    }
+    test("sprite timing matches the approved 64px idles") {
+        val a=SpriteAnimation.IDLE
+        check(a.at(0,PetForm.COCOON).column==0)
+        check(a.at(719,PetForm.COCOON).remainingMs==1L)
+        check(a.at(720,PetForm.COCOON).column==1)
+        check(a.at(1170,PetForm.COCOON).column==2)
+        check(a.at(1890,PetForm.COCOON).column==1)
+        check(a.at(2340,PetForm.COCOON).column==0)
+        check(a.at(1890,PetForm.OPHANIM).column==0)
+    }
+    test("all 36 sprite sequences always reference a valid atlas cell") {
+        for (form in PetForm.values()) for (anim in SpriteAnimation.values()) {
+            val seen=(0L..10_000L step 10).map { elapsed ->
+                anim.at(elapsed,form).also { check(it.remainingMs>0 && it.column in 0..2) }.column
+            }.toSet()
+            check(seen==setOf(0,1,2))
+        }
+        check(SpriteAnimation.CELEBRATE.at(230,PetForm.COCOON).column==1)
+        check(SpriteAnimation.TALK.at(520,PetForm.SERAPH).column==2)
     }
     println("PASSED: $passed core scenarios")
 }
