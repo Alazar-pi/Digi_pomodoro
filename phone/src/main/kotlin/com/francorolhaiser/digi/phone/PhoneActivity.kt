@@ -1,220 +1,473 @@
 package com.francorolhaiser.digi.phone
 
-import android.app.Activity
 import android.Manifest
-import android.bluetooth.BluetoothManager
-import android.content.pm.PackageManager
-import android.content.Intent
-import android.os.Handler
-import android.os.Looper
-import android.os.Build
+import android.app.Activity
 import android.app.AlertDialog
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
-import android.os.Bundle
+import android.graphics.drawable.RippleDrawable
+import android.net.Uri
+import android.os.*
+import android.provider.Settings as AndroidSettings
 import android.view.Gravity
 import android.view.View
 import android.widget.*
 import com.francorolhaiser.digi.core.*
+import com.francorolhaiser.digi.core.Activity as RestActivity
 import java.time.*
+import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlin.math.max
+import java.util.concurrent.Executors
+import kotlin.math.ceil
 
-/** Local history and basic descriptive statistics, without invented data or LLM. */
-class PhoneActivity:Activity() {
-    private val bgColor=Color.rgb(9,8,14)
-    private val panel=Color.rgb(27,23,40)
-    private val gold=Color.rgb(244,209,140)
-    private val light=Color.rgb(242,235,249)
-    private val muted=Color.rgb(186,174,200)
-    private lateinit var store:PhoneHistoryStore
+/** Native, phone-first interface. All scores and findings come from durable local records. */
+class PhoneActivity:Activity(){
+    private val bg=0xff0d0b12.toInt();private val panel=0xff18131f.toInt()
+    private val border=0xff392e43.toInt();private val ivory=0xfff2e5de.toInt();private val muted=0xffaa9bb3.toInt()
+    private val palette=intArrayOf(0xffe6c38e.toInt(),0xffbda0d0.toInt(),0xffe8d6cb.toInt(),0xff92c2d1.toInt(),0xffa7c6aa.toInt(),0xffe0a8b7.toInt())
+    private val prefs get()=PhoneEngine.prefs(this)
+    private val accent get()=palette[prefs.getInt("accent",0).coerceIn(palette.indices)]
+    private val reduced get()=!prefs.getBoolean("animation",true)
+    private lateinit var state:State
+    private lateinit var feedback:PhoneFeedback
     private lateinit var body:LinearLayout
-    private var previousScroll:ScrollView?=null
-    private var period=7
-    private lateinit var sync:PhoneSyncServer
-    private var syncStatus="Selecciona tu reloj vinculado"
-    private val prefs get()=getSharedPreferences("local_sync",MODE_PRIVATE)
-    private var foreground=false
-    private val uiHandler=Handler(Looper.getMainLooper())
-    private val serviceRefresh=object:Runnable{
+    private var page=0;private var period=0
+    private var showingDiary=false
+    private var foreground=false;private var destroyed=false
+    private val handler=Handler(Looper.getMainLooper())
+    private val worker=Executors.newSingleThreadExecutor()
+    private var records:List<Record> = emptyList()
+    private var pool:List<SpokenFinding> = emptyList()
+    private var diary:List<PhoneHistoryStore.DiaryEntry> = emptyList()
+    private var dataReady=false;private var dataError=false
+    private var refreshing=false;private var refreshAgain=false;private var analyzedDate:LocalDate?=null
+    private var timer:TextView?=null;private var progress:ProgressBar?=null;private var sprite:PhoneSprite?=null
+    private var message:TextView?=null;private var summary:TextView?=null
+    private var reaction:SpriteAnimation?=null;private var reactionUntil=0L
+    private var comment:String?=null;private var commentStart=0L;private var commentFinished=0L
+    private var lastApiReminder=false
+    private var scroll:ScrollView?=null
+    private val ticker=object:Runnable{
         override fun run(){
-            if(!foreground)return
-            if(prefs.getBoolean("background",false)){
-                val status=prefs.getString("status","Servicio Bluetooth activo")!!
-                if(status!=syncStatus){syncStatus=status;render()}
-            }
-            uiHandler.postDelayed(this,3000)
+            if(!foreground||destroyed)return
+            try{
+                val before=state
+                state=PhoneEngine.dispatch(this@PhoneActivity,Action.Refresh)
+                if(before.stage!=state.stage){stageChanged(before);render()}
+                else if(before.revision!=state.revision&&before.records!=state.records)refreshData()
+                updateDynamic()
+                if(analyzedDate!=LocalDate.now())refreshData()
+            }catch(e:Exception){showError()}
+            if(foreground)handler.postDelayed(this,if(comment!=null&&commentFinished==0L)70 else 500)
         }
     }
-    private fun dp(x:Int)=(x*resources.displayMetrics.density).toInt()
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
-        store=PhoneHistoryStore(this)
-        sync=PhoneSyncServer(this,store){status->runOnUiThread{syncStatus=status;if(foreground)render()}}
-        window.statusBarColor=bgColor;window.navigationBarColor=bgColor
-        render()
+        window.statusBarColor=bg;window.navigationBarColor=bg
+        window.decorView.systemUiVisibility=0
+        feedback=PhoneFeedback(this)
+        try{state=PhoneEngine.dispatch(this,Action.Refresh,reschedule=true)}catch(e:Exception){showError();return}
+        page=savedInstanceState?.getInt("page",0)?:0
+        if(evaluating())page=0
+        render();refreshData()
     }
-    override fun onResume(){super.onResume();foreground=true;if(::store.isInitialized){render();startSync();refreshDiary();uiHandler.removeCallbacks(serviceRefresh);uiHandler.post(serviceRefresh)}}
-    override fun onPause(){foreground=false;uiHandler.removeCallbacks(serviceRefresh);if(::sync.isInitialized)sync.stop();super.onPause()}
-    override fun onDestroy(){if(::sync.isInitialized)sync.dispose();super.onDestroy()}
-    private fun refreshDiary(){
-        Thread({
-            runCatching{store.refreshFindings()}
-            runOnUiThread{if(foreground)render()}
-        },"Digi-insights").start()
+    override fun onResume(){
+        super.onResume();foreground=true;PhoneEngine.visible=true
+        if(!::state.isInitialized)return
+        try{val before=state;state=PhoneEngine.dispatch(this,Action.Refresh,reschedule=true);if(before.stage!=state.stage)stageChanged(before);render();refreshData()}
+        catch(e:Exception){showError()}
+        handler.removeCallbacks(ticker);handler.post(ticker)
     }
-    private fun permitted()=Build.VERSION.SDK_INT<31 || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)==PackageManager.PERMISSION_GRANTED
-    private fun startSync(){
-        if(!permitted())return
-        prefs.getString("watch",null)?.let{address->
-            if(prefs.getBoolean("background",false)){
-                sync.stop()
-                runCatching{startForegroundService(Intent(this,PhoneSyncService::class.java))}
-                    .onFailure{prefs.edit().putBoolean("background",false).apply();sync.start(address)}
-            } else sync.start(address)
-        }
+    override fun onPause(){foreground=false;PhoneEngine.visible=false;handler.removeCallbacks(ticker);super.onPause()}
+    override fun onDestroy(){destroyed=true;handler.removeCallbacksAndMessages(null);worker.shutdown();if(::feedback.isInitialized)feedback.release();super.onDestroy()}
+    override fun onSaveInstanceState(outState:Bundle){outState.putInt("page",page);super.onSaveInstanceState(outState)}
+    override fun onNewIntent(intent:Intent){super.onNewIntent(intent);if(::state.isInitialized){page=0;showingDiary=false;state=PhoneEngine.dispatch(this,Action.Refresh,reschedule=true);render()}}
+    private fun showError(){
+        if(!foreground&&::state.isInitialized)return
+        foreground=false;PhoneEngine.visible=false;handler.removeCallbacks(ticker)
+        val v=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(24),dp(32),dp(24),dp(32));setBackgroundColor(bg)}
+        v.addView(label("No se pudo leer o guardar el temporizador.",20f,ivory,true))
+        v.addView(label("Tus datos no se borraron. Cierra y abre Digi para volver a intentar.",14f,muted))
+        v.addView(button("Volver a intentar"){recreate()})
+        setContentView(v)
     }
-    private fun chooseWatch(){
-        if(!permitted()){requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT),12);return}
-        val devices=runCatching{getSystemService(BluetoothManager::class.java).adapter?.bondedDevices?.toList().orEmpty()}.getOrDefault(emptyList())
-        if(devices.isEmpty()){Toast.makeText(this,"No hay dispositivos Bluetooth vinculados",Toast.LENGTH_SHORT).show();return}
-        val names=devices.map{runCatching{it.name?:it.address}.getOrDefault(it.address)}.toTypedArray()
-        AlertDialog.Builder(this).setTitle("Selecciona tu Galaxy Watch").setItems(names){_,i->
-            prefs.edit().putString("watch",devices[i].address).apply();startSync();render()
-        }.setNegativeButton("Cancelar",null).show()
+    private fun dp(x:Int)=(x*resources.displayMetrics.density+.5f).toInt()
+    private fun label(s:String,size:Float,color:Int=ivory,bold:Boolean=false)=TextView(this).apply{
+        text=s;textSize=size;setTextColor(color);includeFontPadding=false
+        typeface=Typeface.create("sans-serif",if(bold)Typeface.BOLD else Typeface.NORMAL)
+        setLineSpacing(dp(2).toFloat(),1f)
     }
-    override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
-        super.onRequestPermissionsResult(requestCode,permissions,grantResults)
-        if(requestCode==12 && permitted()) chooseWatch()
-    }
-    private fun text(value:String,size:Float,color:Int=light,bold:Boolean=false)=TextView(this).apply{
-        this.text=value;setTextColor(color);textSize=size
-        if(bold)setTypeface(Typeface.DEFAULT,Typeface.BOLD)
-    }
+    private fun column()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
     private fun row()=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
-    private fun col()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
-    private fun rounded(color:Int,radius:Int=16)=GradientDrawable().apply{setColor(color);cornerRadius=dp(radius).toFloat()}
-    private fun button(label:String,action:()->Unit)=Button(this).apply{
-        text=label;isAllCaps=false;setTextColor(light);background=rounded(panel,10)
-        setPadding(dp(12),dp(6),dp(12),dp(6));setOnClickListener{action()}
+    private fun shape(fill:Int,stroke:Int=Color.TRANSPARENT,radius:Int=13)=GradientDrawable().apply{setColor(fill);cornerRadius=dp(radius).toFloat();setStroke(dp(1),stroke)}
+    private fun touch(fill:Int,stroke:Int=Color.TRANSPARENT,radius:Int=13)=RippleDrawable(ColorStateList.valueOf(0x32ffffff),shape(fill,stroke,radius),null)
+    private fun bind(v:View,enabled:Boolean=true,action:()->Unit){
+        v.isEnabled=enabled
+        v.isSoundEffectsEnabled=false;v.isHapticFeedbackEnabled=false
+        v.setOnClickListener{if(enabled){feedback.click();action()}}
     }
-    private fun card():LinearLayout=col().apply{
-        background=rounded(panel);setPadding(dp(16),dp(14),dp(16),dp(14))
-        body.addView(this,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
+    private fun button(s:String,primary:Boolean=false,selected:Boolean=false,enabled:Boolean=true,action:()->Unit)=TextView(this).apply{
+        text=s;textSize=if(primary)15f else 13f;gravity=Gravity.CENTER
+        setTextColor(if(primary||selected)0xff241b24.toInt() else if(enabled)ivory else muted)
+        typeface=Typeface.create("sans-serif",Typeface.BOLD);includeFontPadding=false
+        setPadding(dp(9),dp(8),dp(9),dp(8));minHeight=dp(45)
+        background=touch(if(primary||selected)accent else panel,if(primary||selected)Color.TRANSPARENT else border,12)
+        isClickable=true;isFocusable=true
+        accessibilityDelegate=object:View.AccessibilityDelegate(){override fun onInitializeAccessibilityNodeInfo(host:View,info:android.view.accessibility.AccessibilityNodeInfo){super.onInitializeAccessibilityNodeInfo(host,info);info.className="android.widget.Button"}}
+        bind(this,enabled,action)
+        if(!enabled)alpha=.48f
+    }
+    private fun add(parent:LinearLayout,v:View,top:Int=0,height:Int=-2){
+        parent.addView(v,LinearLayout.LayoutParams(-1,if(height<0)height else dp(height)).apply{topMargin=dp(top)})
+    }
+    private fun equal(parent:LinearLayout,v:View,margin:Int=4,height:Int=-2){
+        parent.addView(v,LinearLayout.LayoutParams(0,if(height<0)height else dp(height),1f).apply{marginEnd=dp(margin)})
+    }
+    private fun card(parent:LinearLayout=body,top:Int=12):LinearLayout=column().apply{
+        background=shape(panel,border,18);setPadding(dp(15),dp(15),dp(15),dp(15));add(parent,this,top)
+    }
+    private fun flexibleLine(parent:LinearLayout,left:String,right:String,top:Int=0){
+        val r=row();r.addView(label(left,12f,muted),LinearLayout.LayoutParams(0,-2,1f));r.addView(label(right,12f,accent,true));add(parent,r,top)
+    }
+    private fun header(title:String,right:String=""){
+        val r=row();val mark=label("✧",25f,accent,true).apply{gravity=Gravity.CENTER}
+        r.addView(mark,LinearLayout.LayoutParams(dp(30),dp(34)))
+        val t=label(title,23f,ivory,true);r.addView(t,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(7)})
+        if(right.isNotEmpty())r.addView(label(right,11f,muted))
+        add(body,r,0)
     }
     private fun render(){
-        val offset=previousScroll?.scrollY?:0
-        val scroll=ScrollView(this).apply{setBackgroundColor(bgColor);isFillViewport=true}
-        previousScroll=scroll
-        body=col().apply{setPadding(dp(20),dp(20),dp(20),dp(30))}
-        scroll.addView(body);setContentView(scroll)
-        scroll.post{scroll.scrollTo(0,offset)}
-        body.addView(text("Digi",32f,gold,true))
-        body.addView(text("Tu diario de concentración",15f,muted))
-        val filters=row()
-        listOf(7 to "7 días",28 to "28 días",0 to "Este mes").forEach{(days,label)->
-            val b=button(label){period=days;render()};if(period==days)b.setTextColor(gold)
-            filters.addView(b,LinearLayout.LayoutParams(0,dp(48),1f).apply{marginEnd=dp(4)})
+        if(!::state.isInitialized||destroyed)return
+        timer=null;progress=null;sprite=null;message=null;summary=null
+        val root=column().apply{setBackgroundColor(bg)}
+        val width=(resources.displayMetrics.widthPixels/resources.displayMetrics.density).toInt()
+        val horizontal=if(width>560)(width-500)/2 else 20
+        val viewport=ScrollView(this).apply{isFillViewport=false;isVerticalScrollBarEnabled=false;setClipToPadding(false)}
+        scroll=viewport
+        body=column().apply{setPadding(dp(horizontal),dp(15),dp(horizontal),dp(22))}
+        viewport.addView(body,FrameLayout.LayoutParams(-1,-2));root.addView(viewport,LinearLayout.LayoutParams(-1,0,1f))
+        when(page){0->renderHome();1->if(showingDiary)renderDiary() else renderStats();else->renderSettings()}
+        val nav=row().apply{setPadding(dp(horizontal),dp(6),dp(horizontal),dp(5));background=shape(bg,border,0)}
+        listOf("✧" to "Digi","▥" to "Registro","⚙" to "Ajustes").forEachIndexed{i,(icon,name)->
+            val item=column().apply{gravity=Gravity.CENTER;minimumHeight=dp(53);background=touch(bg)}
+            add(item,label(icon,21f,if(page==i)accent else muted).apply{gravity=Gravity.CENTER})
+            add(item,label(name,11f,if(page==i)accent else muted,page==i).apply{gravity=Gravity.CENTER},3)
+            item.contentDescription=name;bind(item){page=i;showingDiary=false;render()}
+            equal(nav,item,0,53)
         }
-        body.addView(filters,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(14)})
-        val all=try{store.history()}catch(_:Exception){
-            card().addView(text("No se pudo leer el historial. Se conservan tus datos.",16f));return
+        root.addView(nav,LinearLayout.LayoutParams(-1,-2));setContentView(root)
+        updateDynamic()
+    }
+    private fun evaluating()=state.stage==Stage.EVALUATION||state.stage==Stage.REST_EVALUATION
+    private fun phase()=state.active?.phase?:state.readyPhase
+    private fun focusCount()=state.records.count{it.journey==state.journey&&it.phase==Phase.FOCUS&&it.status==Status.COMPLETE}
+    private fun longRest()=prefs.getBoolean("long_rest_on",true)&&focusCount()>0&&focusCount()%4==0
+    private fun restMinutes()=if(longRest())prefs.getInt("long_rest",15).coerceIn(1,30) else state.settings.restMinutes
+    private fun planned()=state.active?.plannedMs?:if(phase()==Phase.REST)restMinutes()*MINUTE else state.settings.focusMinutes*MINUTE
+    private fun visibleRemaining()=if(state.stage==Stage.READY)planned() else state.remaining(PhoneEngine.clock(this))
+    private fun mood():SpriteAnimation{
+        if(comment!=null)return SpriteAnimation.TALK
+        if(SystemClock.uptimeMillis()<reactionUntil)return reaction?:SpriteAnimation.IDLE
+        return when(state.stage){Stage.FOCUS->SpriteAnimation.FOCUS;Stage.REST->SpriteAnimation.REST;Stage.PAUSED_FOCUS,Stage.PAUSED_REST->SpriteAnimation.PAUSE;Stage.EVALUATION,Stage.REST_EVALUATION->SpriteAnimation.APPROVE;else->SpriteAnimation.IDLE}
+    }
+    private fun react(animation:SpriteAnimation,positive:Boolean=true){
+        reaction=animation;reactionUntil=SystemClock.uptimeMillis()+2600
+        if(foreground)feedback.reaction(positive)
+    }
+    private fun stageChanged(before:State){
+        if(state.stage!=before.stage){
+            comment=null
+            if(evaluating()){page=0;showingDiary=false;react(SpriteAnimation.APPROVE);refreshData()}
+            else if(state.records!=before.records)refreshData()
         }
-        val today=LocalDate.now()
-        val start=if(period==0)today.withDayOfMonth(1) else today.minusDays(period.toLong()-1)
-        val records=all.filter{runCatching{LocalDate.parse(it.localDate) in start..today}.getOrDefault(false)}
-        val focos=records.filter{it.phase==Phase.FOCUS}
-        val valid=focos.filter{it.validFocus}
-        val effective=valid.sumOf{it.activeMs}/MINUTE
-        val timer=focos.sumOf{it.activeMs}/MINUTE
-        val average=valid.mapNotNull{it.evaluation?.score}.takeIf{it.isNotEmpty()}?.average()
-        val summary=card()
-        summary.addView(text("Trabajo efectivo",14f,muted))
-        summary.addView(text("${effective/60} h ${effective%60} min",30f,gold,true))
-        summary.addView(text("Tiempo de temporizador: ${timer/60} h ${timer%60} min",14f,muted))
-        summary.addView(text("Concentración media: ${average?.let{String.format(Locale.ROOT,"%.1f / 10",it)}?:"—"} · n=${valid.size}",15f))
-        summary.addView(text("Productivos: ${valid.size}   Improductivos: ${focos.count{it.evaluation?.worked==Worked.NO}}",14f,muted))
-        val daily=card()
-        daily.addView(text("Minutos efectivos por día",17f,light,true))
-        val values=generateSequence(start){it.plusDays(1)}.takeWhile{it<=today}
-            .map{d->valid.filter{it.localDate==d.toString()}.sumOf{it.activeMs}/MINUTE}.toList()
-        daily.addView(HistoryChart(this,values,gold),LinearLayout.LayoutParams(-1,dp(142)))
-        val hourly=card()
-        hourly.addView(text("Minutos efectivos por hora",17f,light,true))
-        val hours=(0..23).map{h->valid.filter{Instant.ofEpochMilli(it.startedWallMs).atZone(ZoneId.of(it.zone)).hour==h}.sumOf{it.activeMs}/MINUTE}
-        hourly.addView(HistoryChart(this,hours,gold),LinearLayout.LayoutParams(-1,dp(130)))
-        hourly.addView(text("0 h                 12 h                  23 h",12f,muted))
-        if(records.isEmpty()){
-            card().addView(text("Todavía no hay registros en este período.",15f,muted))
-        }else{
-            val history=card()
-            history.addView(text("Historial",17f,light,true))
-            records.sortedByDescending{it.startedWallMs}.take(80).forEach{r->
-                val status=when{
-                    r.phase==Phase.REST->when(r.activity){
-                        com.francorolhaiser.digi.core.Activity.SWEEP->"Barrer"
-                        com.francorolhaiser.digi.core.Activity.TIDY->"Ordenar"
-                        com.francorolhaiser.digi.core.Activity.SLEEP->"Dormir"
-                        com.francorolhaiser.digi.core.Activity.PHONE->"Celular"
-                        com.francorolhaiser.digi.core.Activity.WHATSAPP->"WhatsApp"
-                        com.francorolhaiser.digi.core.Activity.TIKTOK->"TikTok"
-                        com.francorolhaiser.digi.core.Activity.WALK->"Caminar"
-                        com.francorolhaiser.digi.core.Activity.OTHER->"Otra"
-                        com.francorolhaiser.digi.core.Activity.MUSIC->"Escuchar música"
-                        com.francorolhaiser.digi.core.Activity.NOTHING->"No hacer nada"
-                        null->if(r.status==Status.SKIPPED)"Saltado" else if(r.status==Status.COMPLETE)"Sin actividad" else "Incompleto"
+    }
+    private fun commit(action:Action){
+        try{
+            val before=state
+            state=PhoneEngine.dispatch(this,action,before.revision)
+            if(state.revision!=before.revision){
+                stageChanged(before)
+                if(action is Action.Evaluate&&!evaluating()){
+                    val score=action.value.score
+                    val recent=state.records.filter{it.validFocus}.mapNotNull{it.evaluation?.score}
+                    val trend=if(recent.size>=6)recent.takeLast(3).average()-recent.dropLast(3).takeLast(3).average() else 0.0
+                    when{
+                        action.value.worked==Worked.NO->react(SpriteAnimation.ENCOURAGE,false)
+                        score==10->react(SpriteAnimation.CELEBRATE)
+                        score!=null&&score>=8->react(SpriteAnimation.HAPPY)
+                        score!=null&&score>=5&&trend>-1->react(if(trend>=1)SpriteAnimation.HAPPY else SpriteAnimation.APPROVE)
+                        score!=null->react(SpriteAnimation.ENCOURAGE,false)
                     }
-                    r.validFocus->"Concentración ${r.evaluation!!.score}/10"
-                    r.evaluation?.worked==Worked.NO->"Improductivo"
-                    r.evaluation?.worked==Worked.OMITTED->"Sin evaluación"
-                    else->when(r.status){Status.EARLY->"Anticipado";Status.CANCELLED->"Cancelado";else->"Sin evaluación"}
                 }
-                val type=if(r.phase==Phase.FOCUS)"Foco" else "Descanso"
-                history.addView(text("${r.localDate} · $type · ${r.activeMs/MINUTE} min · $status",13f,muted).apply{setPadding(0,dp(10),0,0)})
+                if(action is Action.RestActivity&&!evaluating())react(SpriteAnimation.APPROVE)
+                if(state.records!=before.records)refreshData()
+            }
+            render()
+        }catch(e:Exception){showError()}
+    }
+    private fun requestComment(){
+        if(page!=0||evaluating()||state.adaptation.proposal!=null||state.canSkipRest||state.stage==Stage.FOCUS||state.stage==Stage.PAUSED_FOCUS)return
+        if(comment!=null){tapComment();return}
+        if(!dataReady){Toast.makeText(this,"Digi está revisando tus registros.",Toast.LENGTH_SHORT).show();return}
+        val selected=CommentSelector.choose(pool,LocalDate.now())?:return
+        comment=selected;commentStart=SystemClock.uptimeMillis();commentFinished=if(reduced)commentStart else 0
+        react(SpriteAnimation.TALK);updateDynamic()
+    }
+    private fun tapComment(){
+        val v=comment?:return
+        if(commentFinished==0L){commentFinished=SystemClock.uptimeMillis();message?.text=v}
+        else{comment=null;reactionUntil=0;updateDynamic()}
+    }
+    private fun updateDynamic(){
+        if(!::state.isInitialized)return
+        val now=SystemClock.uptimeMillis()
+        val remaining=visibleRemaining();val secs=ceil(remaining/1000.0).toLong()
+        timer?.text=String.format(Locale.ROOT,"%02d:%02d",secs/60,secs%60)
+        progress?.progress=(1000L*(planned()-remaining).coerceIn(0,planned())/planned().coerceAtLeast(1)).toInt()
+        val text=comment
+        if(text!=null){
+            if(commentFinished==0L){val n=((now-commentStart)/34).toInt().coerceIn(0,text.length);message?.text=text.take(n);if(n==text.length)commentFinished=now}
+            else{message?.text=text;if(now-commentFinished>=30000){comment=null;reactionUntil=0}}
+        }
+        if(comment==null)message?.text=when{
+            state.canSkipRest->"No te preocupes, el siguiente será mejor."
+            state.adaptation.proposal!=null->"Tengo una propuesta para tus próximos ciclos."
+            state.running&&phase()==Phase.FOCUS->"Estoy aquí contigo."
+            state.running->"Es momento de descansar."
+            state.paused->"Pausa. Cuando estés listo, seguimos."
+            reaction==SpriteAnimation.ENCOURAGE&&now<reactionUntil->"Vamos paso a paso. Tú puedes."
+            reaction==SpriteAnimation.CELEBRATE&&now<reactionUntil->"¡Excelente trabajo!"
+            reaction!=null&&now<reactionUntil->"¡Bien hecho!"
+            phase()==Phase.REST->"Tomemos un descanso."
+            else->"¿Empezamos a concentrarnos?"
+        }
+        sprite?.update(mood(),reduced,accent)
+    }
+    private fun renderHome(){
+        val date=LocalDate.now().format(DateTimeFormatter.ofPattern("EEE, d MMM",Locale("es","AR")))
+        header("Digi",date)
+        if(evaluating()){renderEvaluation();return}
+        val art=PhoneSprite(this).apply{update(mood(),reduced,accent);bind(this){requestComment()}}
+        sprite=art;add(body,art,10,225)
+        message=label("",14f,ivory).apply{gravity=Gravity.CENTER;setPadding(dp(8),dp(5),dp(8),dp(5));minHeight=dp(43);bind(this){if(comment!=null)tapComment() else requestComment()}}
+        add(body,message!!,0)
+        val proposal=state.adaptation.proposal
+        if(proposal!=null){
+            val c=card();add(c,label("Propuesta de Digi",16f,accent,true));add(c,label("Probemos ${proposal.toMinutes} minutos de concentración en lugar de ${proposal.fromMinutes}.",14f),8)
+            val r=row();equal(r,button("Aceptar",true){commit(Action.ResolveProposal(true))},6);equal(r,button("Mantener"){commit(Action.ResolveProposal(false))},0);add(c,r,12)
+            return
+        }
+        if(state.canSkipRest){
+            val c=card();add(c,label("¿Quieres hacer el descanso?",16f,ivory,true))
+            val r=row();equal(r,button("Descansar",true){commit(Action.KeepRest)},6);equal(r,button("Saltar descanso"){commit(Action.SkipRest)},0);add(c,r,12)
+            return
+        }
+        val c=card(top=9)
+        val focus=phase()==Phase.FOCUS
+        val r=row();r.addView(label("●  "+if(focus)"Concentración" else if(longRest())"Descanso largo" else "Descanso",13f,if(focus)accent else 0xffa5b8dc.toInt(),true),LinearLayout.LayoutParams(0,-2,1f))
+        val index=if(focus)focusCount()%4+1 else ((focusCount()-1).coerceAtLeast(0)%4)+1
+        r.addView(label("Ciclo $index de 4",11f,muted));add(c,r)
+        timer=label("25:00",56f,ivory).apply{typeface=Typeface.MONOSPACE;gravity=Gravity.CENTER;setSingleLine(true);setAutoSizeTextTypeUniformWithConfiguration(32,58,1,android.util.TypedValue.COMPLEX_UNIT_SP)}
+        add(c,timer!!,8,76)
+        progress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=1000;progressTintList=ColorStateList.valueOf(if(focus)accent else 0xffa5b8dc.toInt());progressBackgroundTintList=ColorStateList.valueOf(border)}
+        add(c,progress!!,3,5)
+        flexibleLine(c,"${state.settings.focusMinutes} min de foco","${restMinutes()} min de descanso",8)
+        val main=if(state.running)"Ⅱ  Pausar" else if(state.paused)"▶  Reanudar" else if(focus)"▶  Iniciar sesión" else "▶  Iniciar descanso"
+        add(c,button(main,true){
+            comment=null
+            val action=when{state.running->Action.Pause;state.paused->Action.Resume;phase()==Phase.REST&&longRest()->Action.StartRest(restMinutes());else->Action.Start}
+            commit(action)
+            if(state.running){requestNotification();if(!PhoneEngine.exact(this)&&!lastApiReminder){lastApiReminder=true;Toast.makeText(this,"Activa alarmas exactas en Ajustes para avisos puntuales con pantalla apagada.",Toast.LENGTH_LONG).show()}}
+        },16,49)
+        if(state.running||state.paused)add(c,button("Cancelar sesión"){confirmCancel()},9)
+        summary=label("",13f,muted).apply{setPadding(dp(3),dp(1),dp(3),0)}
+        add(body,summary!!,15);updateSummary()
+    }
+    private fun confirmCancel(){
+        AlertDialog.Builder(this).setTitle("¿Cancelar esta sesión?").setMessage("Se conservará el tiempo transcurrido como sesión cancelada, sin atribuir concentración.")
+            .setNegativeButton("Seguir"){_,_->feedback.click()}.setPositiveButton("Cancelar sesión"){_,_->feedback.click();commit(Action.Finish(false))}.show()
+    }
+    private fun renderEvaluation(){
+        val pending=state.records.firstOrNull{it.id==state.pending}
+        val art=PhoneSprite(this).apply{update(SpriteAnimation.APPROVE,reduced,accent)}
+        sprite=art;add(body,art,2,139)
+        add(body,label("${(pending?.activeMs?:0)/MINUTE} minutos completados",13f,accent,true),4)
+        if(state.stage==Stage.REST_EVALUATION){
+            add(body,label("¿Cómo descansaste?",24f,ivory,true),10)
+            add(body,label("Elige una actividad principal.",13f,muted),7)
+            RestActivity.entries.chunked(2).forEach{activities->
+                val r=row();activities.forEachIndexed{i,a->equal(r,button(activityName(a)){commit(Action.RestActivity(a))},if(i==0)6 else 0,45)};add(body,r,7)
+            }
+            add(body,button("Omitir respuesta"){commit(Action.RestActivity(null))},13);return
+        }
+        val draft=state.draft?:EvaluationDraft()
+        if(draft.worked!=Worked.YES){
+            add(body,label("¿Estuviste trabajando?",24f,ivory,true),9)
+            add(body,label("No pasa nada si te costó concentrarte.",13f,muted),7)
+            add(body,button("Sí, estuve trabajando",true){commit(Action.SaveDraft(EvaluationDraft(Worked.YES)))},21,49)
+            add(body,button("No, fue improductivo"){commit(Action.Evaluate(Evaluation(Worked.NO)))},10,48)
+            add(body,button("Omitir evaluación"){commit(Action.Evaluate(Evaluation(Worked.OMITTED)))},10,45)
+            return
+        }
+        add(body,label("¿Cuánto lograste concentrarte?",23f,ivory,true),9)
+        add(body,label("Evalúa tu concentración durante este ciclo.",13f,muted),7)
+        (1..10).chunked(5).forEach{numbers->
+            val r=row()
+            numbers.forEachIndexed{i,n->equal(r,button(n.toString(),selected=draft.score==n){commit(Action.SaveDraft(draft.copy(score=n)))},if(i==4)0 else 5,45)}
+            add(body,r,8)
+        }
+        flexibleLine(body,"Me costó mucho","Concentración total",8)
+        val c=card(top=14);add(c,label("¿Podías continuar un poco más?",14f,ivory,true))
+        val r=row();equal(r,button("Sí",selected=draft.canContinue==true){commit(Action.SaveDraft(draft.copy(canContinue=true)))},6);equal(r,button("No",selected=draft.canContinue==false){commit(Action.SaveDraft(draft.copy(canContinue=false)))},0);add(c,r,10)
+        add(body,button("Continuar al descanso  →",true,enabled=draft.score!=null&&draft.canContinue!=null){
+            val d=state.draft?:return@button;commit(Action.Evaluate(Evaluation(Worked.YES,d.score!!,d.canContinue!!)))
+        },15,49)
+        add(body,button("Cambiar respuesta anterior"){commit(Action.SaveDraft(EvaluationDraft()))},8)
+    }
+    private fun activityName(a:RestActivity)=when(a){RestActivity.SWEEP->"Barrer";RestActivity.TIDY->"Ordenar";RestActivity.SLEEP->"Siesta / dormir";RestActivity.PHONE->"Celular";RestActivity.WHATSAPP->"WhatsApp";RestActivity.TIKTOK->"TikTok";RestActivity.WALK->"Caminar";RestActivity.OTHER->"Otra";RestActivity.MUSIC->"Escuchar música";RestActivity.NOTHING->"No hacer nada"}
+    private fun refreshData(){
+        if(destroyed||!::state.isInitialized)return
+        if(refreshing){refreshAgain=true;return}
+        refreshing=true;val snapshot=state
+        worker.execute{
+            val result=runCatching{
+                PhoneEngine.mirror(this,snapshot)
+                val s=PhoneEngine.store(this);val h=s.history();val day=LocalDate.now()
+                Triple(h,s.refreshFindings(day),s.diary()) to day
+            }
+            handler.post{
+                if(destroyed)return@post
+                refreshing=false
+                result.onSuccess{(data,day)->records=data.first;pool=data.second;diary=data.third;analyzedDate=day;dataReady=true;dataError=false}
+                    .onFailure{dataError=true;analyzedDate=LocalDate.now()}
+                if(foreground){if(page==1)render();else updateSummary()}
+                if(refreshAgain){refreshAgain=false;refreshData()}
             }
         }
-        card().apply{
-            addView(text("Sincronización Bluetooth",17f,light,true))
-            addView(text(syncStatus,14f,muted))
-            addView(button("Seleccionar reloj"){chooseWatch()})
-            addView(button(if(prefs.getBoolean("background",false))"Desactivar sync en segundo plano" else "Activar sync en segundo plano"){
-                if(!permitted() || prefs.getString("watch",null)==null){chooseWatch();return@button}
-                val enabled=!prefs.getBoolean("background",false)
-                prefs.edit().putBoolean("background",enabled).apply()
-                if(!enabled)stopService(Intent(this@PhoneActivity,PhoneSyncService::class.java))
-                startSync();render()
-            })
-            addView(text("En segundo plano, Android mantiene un servicio visible y decide cuándo ejecuta el reloj. Sin servicio, abre ambas apps.",13f,muted))
-            addView(button("Actualizar análisis"){refreshDiary()})
-        }
-        val diary=card()
-        diary.addView(text("Diario de Digi",19f,gold,true))
-        val entries=runCatching{store.diary()}.getOrDefault(emptyList())
-        if(entries.isEmpty())diary.addView(text("Todavía no hay hallazgos con evidencia suficiente.",14f,muted))
-        entries.take(100).forEach{entry->
-            diary.addView(text(entry.finding.unlocked + if(entry.active)" · Vigente" else " · Histórico",12f,muted).apply{setPadding(0,dp(12),0,0)})
-            diary.addView(text(if(entry.active)entry.latestText else entry.finding.text,15f,light))
-            if(entry.active && entry.latestText!=entry.finding.text)
-                diary.addView(text("Primera observación: "+entry.finding.text,12f,muted))
-        }
-        body.addView(button("Borrar copia local"){
-            AlertDialog.Builder(this).setTitle("¿Borrar historial del teléfono?")
-                .setMessage("No se elimina el historial del reloj. Podrá volver a sincronizarse.")
-                .setNegativeButton("Cancelar",null).setPositiveButton("Borrar"){_,_->stopService(Intent(this@PhoneActivity,PhoneSyncService::class.java));sync.resetGeneration();store.clearLocal();startSync();render()}.show()
-        },LinearLayout.LayoutParams(-1,dp(48)).apply{topMargin=dp(12)})
     }
+    private fun combined():List<Record> = if(dataReady)HistorySync.merge(records,state.records).records else state.records
+    private fun updateSummary(){
+        val today=LocalDate.now().toString();val valid=combined().filter{it.localDate==today&&it.validFocus};val m=valid.sumOf{it.activeMs}/MINUTE
+        summary?.text="${m/60}h ${m%60}m de foco hoy    ·    ${valid.size} ciclos productivos"
+    }
+    private fun renderStats(){
+        header("Registro",LocalDate.now().format(DateTimeFormatter.ofPattern("d MMM",Locale("es","AR"))))
+        val filters=row();listOf("Hoy","Semana","Mes").forEachIndexed{i,s->equal(filters,button(s,selected=period==i){period=i;render()},if(i==2)0 else 5,42)};add(body,filters,15)
+        val today=LocalDate.now();val start=when(period){0->today;1->today.minusDays(6);else->today.withDayOfMonth(1)}
+        val history=combined().filter{runCatching{LocalDate.parse(it.localDate) in start..today}.getOrDefault(false)}
+        val focus=history.filter{it.phase==Phase.FOCUS};val valid=focus.filter{it.validFocus};val effective=valid.sumOf{it.activeMs}/MINUTE
+        val avg=valid.mapNotNull{it.evaluation?.score}.takeIf{it.isNotEmpty()}?.average()
+        val summary=card();add(summary,label("Concentración efectiva",13f,muted));add(summary,label("${effective/60}h ${effective%60}m",30f,ivory,true),5)
+        flexibleLine(summary,"${valid.size} ciclos productivos",avg?.let{String.format(Locale("es","AR"),"%.1f / 10",it)}?:"Sin evaluación",9)
+        add(summary,label("Temporizador: ${focus.sumOf{it.activeMs}/MINUTE} min · Improductivos: ${focus.count{it.evaluation?.worked==Worked.NO}}",11f,muted),8)
+        val hourly=card();add(hourly,label("Concentración por hora",15f,ivory,true))
+        val scores=(0..23).map{h->valid.filter{Instant.ofEpochMilli(it.startedWallMs).atZone(ZoneId.of(it.zone)).hour==h}.mapNotNull{it.evaluation?.score}.takeIf{it.isNotEmpty()}?.average()?:0.0}
+        add(hourly,PhoneChart(this,scores,accent,10.0,listOf("00","06","12","18","23"),"Concentración media por hora"),9,125)
+        if(period!=0){val daily=card();add(daily,label("Minutos efectivos por día",15f,ivory,true))
+            val dates=generateSequence(start){it.plusDays(1)}.takeWhile{it<=today}.toList()
+            val values=dates.map{d->valid.filter{it.localDate==d.toString()}.sumOf{it.activeMs}.toDouble()/MINUTE}
+            add(daily,PhoneChart(this,values,accent,values.maxOrNull()?.coerceAtLeast(1.0)?:1.0,listOf(start.dayOfMonth.toString(),today.dayOfMonth.toString()),"Minutos efectivos por día"),9,116)
+        }
+        if(valid.isNotEmpty()){
+            val c=card();val best=scores.indices.filter{scores[it]>0}.maxByOrNull{scores[it]}
+            flexibleLine(c,"Hora con mayor media",best?.let{"%02d:00".format(it)}?:"—")
+            add(c,label("Resumen descriptivo; no implica certeza estadística.",11f,muted),6)
+        }
+        val insight=card();val r=row();val mini=PhoneSprite(this,false).apply{update(SpriteAnimation.TALK,reduced,accent)}
+        r.addView(mini,LinearLayout.LayoutParams(dp(65),dp(65)))
+        val words=column();add(words,label("Un hallazgo de Digi",14f,accent,true))
+        val latest=pool.maxByOrNull{it.unlocked}
+        add(words,label(latest?.text?:if(dataError)"No se pudo actualizar el análisis." else if(!dataReady)"Analizando tus registros…" else "Todavía no hay evidencia suficiente.",13f),5)
+        r.addView(words,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(9)});add(insight,r)
+        add(insight,button("Abrir diario  →"){showingDiary=true;render()},9)
+        val hist=card();add(hist,label("Historial",15f,ivory,true))
+        if(history.isEmpty())add(hist,label("Todavía no hay registros en este período.",13f,muted),8)
+        history.sortedByDescending{it.startedWallMs}.take(100).forEach{r->
+            val outcome=when{r.validFocus->"Foco ${r.evaluation!!.score}/10";r.evaluation?.worked==Worked.NO->"Improductivo";r.phase==Phase.REST&&r.restAnswered->r.activity?.let(::activityName)?:"Sin actividad";r.status==Status.SKIPPED->"Saltado";r.status==Status.CANCELLED->"Cancelado";r.status==Status.EARLY->"Anticipado";else->"Sin evaluación"}
+            add(hist,label("${r.localDate} · ${if(r.phase==Phase.FOCUS)"Foco" else "Descanso"} · ${r.activeMs/MINUTE} min · $outcome",12f,muted),10)
+        }
+    }
+    private fun renderDiary(){
+        header("Diario")
+        add(body,button("← Volver al registro"){showingDiary=false;render()},14)
+        if(diary.isEmpty())add(body,label(if(dataError)"No se pudo leer el diario." else "Digi aún no ha encontrado patrones con evidencia suficiente.",14f,muted),20)
+        diary.forEach{entry->val c=card();add(c,label(entry.finding.unlocked+if(entry.active)" · Vigente" else " · Histórico",11f,accent));add(c,label(if(entry.active)entry.latestText else entry.finding.text,15f),8)}
+    }
+    private fun setting(parent:LinearLayout,name:String,value:String,enabled:Boolean=true,action:()->Unit){
+        val r=row().apply{minimumHeight=dp(48);background=touch(panel);setPadding(0,dp(6),0,dp(6))}
+        r.addView(label(name,13f,if(enabled)ivory else muted),LinearLayout.LayoutParams(0,-2,1f));r.addView(label(value,12f,accent))
+        bind(r,enabled,action);add(parent,r)
+    }
+    private fun toggle(parent:LinearLayout,name:String,key:String,default:Boolean=true,after:()->Unit={}){
+        val r=row().apply{minimumHeight=dp(48)}
+        r.addView(label(name,13f),LinearLayout.LayoutParams(0,-2,1f))
+        val sw=Switch(this).apply{isChecked=prefs.getBoolean(key,default);isSoundEffectsEnabled=false;thumbTintList=ColorStateList.valueOf(accent);trackTintList=ColorStateList.valueOf(border);contentDescription=name
+            setOnCheckedChangeListener{_,checked->feedback.click();prefs.edit().putBoolean(key,checked).apply();after()}}
+        r.addView(sw);add(parent,r)
+    }
+    private fun numberDialog(title:String,value:Int,min:Int,max:Int,onApply:(Int)->Unit){
+        val input=EditText(this).apply{setText(value.toString());inputType=android.text.InputType.TYPE_CLASS_NUMBER;setSelectAllOnFocus(true)}
+        val dlg=AlertDialog.Builder(this).setTitle(title).setView(input).setNegativeButton("Cancelar"){_,_->feedback.click()}.setPositiveButton("Guardar",null).create()
+        dlg.setOnShowListener{dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            feedback.click();val n=input.text.toString().toIntOrNull()
+            if(n==null||n !in min..max){input.error="Entre $min y $max minutos";return@setOnClickListener};dlg.dismiss();onApply(n)
+        }};dlg.show()
+    }
+    private fun renderSettings(){
+        header("Ajustes")
+        val configure=state.stage==Stage.READY&&!state.canSkipRest&&state.adaptation.proposal==null
+        add(body,label("Temporizador",14f,accent,true),18)
+        val c=card(top=8)
+        setting(c,"Concentración","${state.settings.focusMinutes} min  ›",configure){numberDialog("Minutos de concentración",state.settings.focusMinutes,10,90){commit(Action.Configure(state.settings.copy(focusMinutes=it)))}}
+        setting(c,"Descanso","${state.settings.restMinutes} min  ›",configure){numberDialog("Minutos de descanso",state.settings.restMinutes,1,30){commit(Action.Configure(state.settings.copy(restMinutes=it)))}}
+        setting(c,"Descanso largo","${prefs.getInt("long_rest",15)} min  ›",configure){numberDialog("Descanso largo cada cuatro ciclos",prefs.getInt("long_rest",15),1,30){prefs.edit().putInt("long_rest",it).apply();render()}}
+        toggle(c,"Descanso largo cada 4 ciclos","long_rest_on")
+        toggle(c,"Ajuste adaptativo","adaptive"){if(state.adaptation.proposal!=null&&!prefs.getBoolean("adaptive",true))commit(Action.ResolveProposal(false))}
+        if(!configure)add(c,label("Duraciones editables cuando no hay una sesión ni evaluación pendiente.",11f,muted),6)
+        add(body,label("Apariencia",14f,accent,true),17);val a=card(top=8);add(a,label("Color de la interfaz",13f))
+        val colors=row();palette.forEachIndexed{i,value->
+            val sw=View(this).apply{background=touch(value,if(accent==value)ivory else Color.TRANSPARENT,10);contentDescription=listOf("Dorado","Lavanda","Crema","Celeste","Verde","Rosa")[i];bind(this){prefs.edit().putInt("accent",i).apply();render()}}
+            equal(colors,sw,if(i==palette.lastIndex)0 else 7,36)
+        };add(a,colors,12)
+        toggle(a,"Animación de Digi","animation")
+        add(body,label("Sonido y datos",14f,accent,true),17);val d=card(top=8)
+        toggle(d,"Sonidos","sound");toggle(d,"Vibración","vibration");toggle(d,"Notificaciones","notifications"){if(prefs.getBoolean("notifications",true)){prefs.edit().putBoolean("asked_notifications",false).apply();requestNotification()}}
+        setting(d,"Alarmas exactas",if(PhoneEngine.exact(this))"Permitidas" else "Activar  ›"){if(Build.VERSION.SDK_INT>=31&&!PhoneEngine.exact(this))runCatching{startActivity(Intent(AndroidSettings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:$packageName")))}else Toast.makeText(this,"Los avisos están habilitados.",Toast.LENGTH_SHORT).show()}
+        if(!PhoneEngine.exact(this))add(d,label("Sin este permiso Android puede retrasar el aviso al apagar la pantalla.",11f,muted),2)
+        setting(d,"Exportar registros","CSV  ›"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="text/csv";putExtra(Intent.EXTRA_TITLE,"Digi_historial.csv")},81)}
+        setting(d,"Diario de hallazgos","›"){page=1;showingDiary=true;render()}
+        add(body,label("Digi 0.4 beta · Todo se guarda localmente",11f,muted).apply{gravity=Gravity.CENTER},20)
+    }
+    private fun requestNotification(){
+        if(prefs.getBoolean("notifications",true)&&Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED&&!prefs.getBoolean("asked_notifications",false)){
+            prefs.edit().putBoolean("asked_notifications",true).apply();requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),91)
+        }
+    }
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
+        super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==81&&resultCode==RESULT_OK){
+            val uri=data?.data?:return;val snapshot=combined()
+            runCatching{contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use{out->
+                out.appendLine("id,fecha,origen,fase,estado,minutos_planificados,minutos_activos,trabajo,concentracion,puede_continuar,actividad")
+                snapshot.forEach{r->out.appendLine(listOf(r.id,r.localDate,r.origin,r.phase,r.status,r.plannedMs/60000.0,r.activeMs/60000.0,r.evaluation?.worked?:"",r.evaluation?.score?:"",r.evaluation?.canContinue?:"",r.activity?:"").joinToString(","))}
+            }?:error("No se pudo abrir el archivo")}.onSuccess{Toast.makeText(this,"Registros exportados.",Toast.LENGTH_SHORT).show()}.onFailure{Toast.makeText(this,"No se pudieron exportar los registros.",Toast.LENGTH_LONG).show()}
+        }
+    }
+    override fun onBackPressed(){if(showingDiary){showingDiary=false;render()}else if(page!=0){page=0;render()}else super.onBackPressed()}
 }
-private class HistoryChart(context:android.content.Context, private val values:List<Long>, private val gold:Int):View(context){
-    private val p=Paint(Paint.ANTI_ALIAS_FLAG)
-    init{contentDescription="Gráfico de minutos efectivos por día: "+values.joinToString(", ")}
+private class PhoneChart(context:android.content.Context,private val values:List<Double>,private val color:Int,private val maximum:Double,private val ticks:List<String>,description:String):View(context){
+    private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
+    init{contentDescription="$description: "+values.joinToString(", "){String.format(Locale.ROOT,"%.1f",it)}}
     override fun onDraw(c:Canvas){
         super.onDraw(c);if(values.isEmpty())return
-        val top=12f;val bottom=height-20f;val maxValue=max(1L,values.maxOrNull()?:0)
-        val spacing=width/values.size.toFloat()
-        p.color=Color.rgb(100,83,119);c.drawLine(0f,bottom,width.toFloat(),bottom,p)
-        values.forEachIndexed{i,v->
-            p.color=gold;val left=i*spacing+spacing*.18f;val right=(i+1)*spacing-spacing*.18f
-            if(v>0)c.drawRoundRect(left,bottom-(bottom-top)*v/maxValue,right,bottom,3f,3f,p)
-        }
+        val d=resources.displayMetrics.density;val bottom=height-19*d;val top=8*d;val spacing=width/values.size.toFloat()
+        paint.color=0xff44334c.toInt();c.drawLine(0f,bottom,width.toFloat(),bottom,paint)
+        val peak=values.maxOrNull()?:0.0
+        values.forEachIndexed{i,v->if(v>0){paint.color=if(v==peak)color else 0xff806b91.toInt();c.drawRoundRect(i*spacing+spacing*.16f,bottom-(bottom-top)*(v/maximum).coerceIn(0.0,1.0).toFloat(),(i+1)*spacing-spacing*.16f,bottom,3*d,3*d,paint)}}
+        paint.color=0xffaa9bb3.toInt();paint.textSize=10*d;paint.textAlign=Paint.Align.CENTER
+        ticks.forEachIndexed{i,v->val x=if(ticks.size==1)width/2f else 12*d+i*(width-24*d)/(ticks.size-1);c.drawText(v,x,height-3*d,paint)}
     }
 }

@@ -94,6 +94,8 @@ data class EvaluationDraft(val worked: Worked? = null, val score: Int? = null, v
 
 sealed interface Action {
     data object Start : Action
+    /** An optional longer break without modifying the ordinary rest setting. */
+    data class StartRest(val minutes: Int) : Action { init { require(minutes in 1..30) } }
     data object Pause : Action
     data object Resume : Action
     data object Refresh : Action
@@ -119,6 +121,7 @@ object Reducer {
         if (!expired && (event.expectedRevision == old.revision || event.action == Action.Refresh)) {
             s = when (val a = event.action) {
                 Action.Start -> if (s.stage == Stage.READY && s.adaptation.proposal == null && !s.canSkipRest) start(s, event.id, now) else s
+                is Action.StartRest -> if (s.stage == Stage.READY && s.readyPhase == Phase.REST && s.adaptation.proposal == null && !s.canSkipRest) start(s, event.id, now, a.minutes * MINUTE) else s
                 Action.Pause -> if (s.running) {
                     val x = s.active!!
                     s.copy(stage = if (x.phase == Phase.FOCUS) Stage.PAUSED_FOCUS else Stage.PAUSED_REST,
@@ -179,16 +182,16 @@ object Reducer {
         if (s == old) return Transition(old)
         return Transition(s.copy(revision = old.revision + 1, processed = old.processed + event.id), completed)
     }
-    private fun session(s: State, id: UUID, now: Sample, phase: Phase): Session {
+    private fun session(s: State, id: UUID, now: Sample, phase: Phase, overrideMs: Long? = null): Session {
         val newJourney = s.journey == null || (s.closedWallMs != null &&
             now.wallMs - s.closedWallMs >= 60 * MINUTE)
         val journey = if (newJourney) id else s.journey!!
-        val duration = s.settings.duration(phase)
+        val duration = overrideMs ?: s.settings.duration(phase)
         return Session(id, journey, phase, duration, now.wallMs, now.zone, now.localDate,
             if (phase == Phase.REST && !newJourney) s.previousFocus else null, duration, now, s.origin)
     }
-    private fun start(s: State, id: UUID, now: Sample): State {
-        val x = session(s, id, now, s.readyPhase)
+    private fun start(s: State, id: UUID, now: Sample, overrideMs: Long? = null): State {
+        val x = session(s, id, now, s.readyPhase, overrideMs)
         val priorRest = if (x.phase == Phase.FOCUS) s.records.lastOrNull()?.takeIf {
             it.phase == Phase.REST && it.journey == x.journey && it.nextFocus == null
         } else null

@@ -244,3 +244,38 @@ la notificación, el ajuste visual y la duración de batería en el dispositivo.
 - VersionCode 11, firma beta original y protocolo v2 sin cambio.
 - 42 comprobaciones del núcleo y pruebas antiguas ejecutadas de nuevo.
   La reconexión, autonomía y apariencia física siguen pendientes en hardware.
+
+## 0.4-beta.1 — Android autónomo (celular primero)
+
+Rama `feature/v04-phone` a partir de v0.3-beta.3. La versión Wear OS no se
+promueve ni se requiere. El teléfono reutiliza la máquina de estados y las
+nueve funciones estadísticas ya verificadas. La conexión Bluetooth anterior
+queda en la rama v0.3; el nuevo APK no solicita ese permiso.
+
+- Interfaz adaptada a pantalla táctil: fondo oscuro, paleta crema/lavanda/dorado,
+  temporizador digital, registro, evaluación y ajustes. Se reutiliza el atlas
+  transparente original del Serafín (64×64, ampliación entera); no hay nuevas
+  evoluciones en esta beta.
+- Foco/pausa/reanudación/cancelación, 25/5 min editables y descanso largo opcional
+  cada 4 ciclos (15 min por defecto). Pregunta de trabajo efectivo, puntuación
+  1–10 y posibilidad de continuar; actividad principal del descanso. Los
+  bloques improductivos no reciben una puntuación inventada y permiten saltar
+  el descanso. Las propuestas adaptativas requieren confirmación.
+- Estado y borradores guardados atómicamente en archivos privados
+  (`phone-timer-v04.bin`); proyección idempotente a SQLite `digi_history.db`
+  que conserva registros anteriores. Alarma de fin de ciclo y recuperación
+  después de cierre o reinicio; pedir notificaciones y permitir alarmas exactas
+  en Ajustes para avisos puntuales en reposo. Android puede retrasar alarmas
+  inexactas o impedirlas si se fuerza la detención.
+- Histograma horario, resumen diario/semanal/mensual, diario de hallazgos con
+  evidencia estadística, exportación CSV. No se fabrican datos. Se desbloquean
+  hasta dos hallazgos nuevos al día; toque al Digi en reposo/descanso con
+  probabilidad del 50%, peso por novedad, repeticiones permitidas, texto gradual
+  y salida táctil o a los 30 s tras mostrar el texto.
+- Pulsaciones con vibración breve y tono del sistema; reacciones con tono
+  distinto. Ajustes independientes de sonido, vibración, animación, color y
+  notificaciones. Sin audio ni modelos descargados, sin LLM ni internet.
+- Candidato compilado para API 28–34 (compile SDK 35), versionCode 12, con
+  firma compatible con las betas previas. Instalación directa en teléfono.
+  Validar en hardware: legibilidad y tamaños de controles, avisos con pantalla
+  apagada, permisos, latencia, audio y vibración.
