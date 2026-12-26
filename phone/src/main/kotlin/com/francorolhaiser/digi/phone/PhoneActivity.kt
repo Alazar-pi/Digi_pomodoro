@@ -44,6 +44,7 @@ class PhoneActivity:Activity(){
     private var diary:List<PhoneHistoryStore.DiaryEntry> = emptyList()
     private var dataReady=false;private var dataError=false
     private var refreshing=false;private var refreshAgain=false;private var analyzedDate:LocalDate?=null
+    private val habitat=TerrariumWorld()
     private var timer:TextView?=null;private var progress:ProgressBar?=null;private var sprite:PhoneSprite?=null
     private var message:TextView?=null;private var summary:TextView?=null
     private var reaction:SpriteAnimation?=null;private var reactionUntil=0L
@@ -250,7 +251,7 @@ class PhoneActivity:Activity(){
         val date=LocalDate.now().format(DateTimeFormatter.ofPattern("EEE, d MMM",Locale("es","AR")))
         header("Digi",date)
         if(evaluating()){renderEvaluation();return}
-        val art=PhoneSprite(this).apply{update(mood(),reduced,accent);bind(this){requestComment()}}
+        val art=PhoneSprite(this,world=habitat).apply{update(mood(),reduced,accent);bind(this){requestComment()}}
         sprite=art;add(body,art,10,225)
         message=label("",14f,ivory).apply{gravity=Gravity.CENTER;setPadding(dp(8),dp(5),dp(8),dp(5));minHeight=dp(43);bind(this){if(comment!=null)tapComment() else requestComment()}}
         add(body,message!!,0)
@@ -292,7 +293,7 @@ class PhoneActivity:Activity(){
     }
     private fun renderEvaluation(){
         val pending=state.records.firstOrNull{it.id==state.pending}
-        val art=PhoneSprite(this).apply{update(SpriteAnimation.APPROVE,reduced,accent)}
+        val art=PhoneSprite(this,false,habitat).apply{update(SpriteAnimation.APPROVE,reduced,accent)}
         sprite=art;add(body,art,2,139)
         add(body,label("${(pending?.activeMs?:0)/MINUTE} minutos completados",13f,accent,true),4)
         if(state.stage==Stage.REST_EVALUATION){

@@ -279,3 +279,11 @@ queda en la rama v0.3; el nuevo APK no solicita ese permiso.
   firma compatible con las betas previas. Instalación directa en teléfono.
   Validar en hardware: legibilidad y tamaños de controles, avisos con pantalla
   apagada, permisos, latencia, audio y vibración.
+
+### v0.4-beta.2 — Casa de Digi (Android)
+
+Se sustituye la vista decorativa del avatar del teléfono por un pequeño terrario isométrico con una casa, un estanque, vegetación estática y objetos que aparecen. El dinosaurio se muestra con el recurso original de Chromium (BSD-3-Clause; aviso y procedencia en assets y dentro del APK), presentado en un solo color con fondo transparente. El atlas anterior queda en el historial de Git y los recursos de Wear no se modifican.
+
+Motor local `TerrariumWorld`: hambre, energía, exploración, alimentación, curiosidad por objetos, colección y descanso. La simulación avanza únicamente mientras la vista está visible y las animaciones están habilitadas; no modifica el temporizador ni la base de datos. El mundo se conserva al cambiar de vista en la misma actividad, pero empieza de nuevo al cerrar/recrear el proceso/actividad. No incluye superposición encima de otras apps, LLM, voz, persistencia de la mascota ni simulación en segundo plano. El toque conserva el sistema previo de comentarios. Las reacciones se representan con movimiento sencillo, no con una simulación de articulaciones.
+
+Pruebas JVM: 43 escenarios existentes del core y 20 simulaciones deterministas de terrario (comida, colección, reposo, límites y tiempo máximo de avance). Falta prueba de instalación y experiencia visual en hardware.
