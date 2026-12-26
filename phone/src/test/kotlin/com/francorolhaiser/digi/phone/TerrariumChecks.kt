@@ -7,7 +7,7 @@ fun main(){
         var saved=8L
         val w=TerrariumWorld(seed,8L){saved=it}
         val initial=w.position
-        var slept=false;var climbed=false
+        var slept=false;var climbed=false;var hid=false;var pondFished=false;var riverFished=false
         repeat(16000){
             w.step(.05f)
             check(w.isLand(w.position)){"Position outside land: seed $seed, ${w.position}"}
@@ -15,6 +15,12 @@ fun main(){
             check(w.opportunities.map{it.site.type}.distinct().size==w.opportunities.size)
             check(w.energy in 0f..1f&&w.hunger in 0f..1f&&w.thirst in 0f..1f)
             if(w.intent==TerrariumWorld.Intent.SLEEP)slept=true
+            if(w.hiddenByGrass){check(w.crouching);hid=true}
+            if(w.intent==TerrariumWorld.Intent.DIP||w.intent==TerrariumWorld.Intent.FISH_WAIT){
+                check(w.crouching)
+                if(w.activeFood?.site==TerrariumWorld.FoodSite.POND)pondFished=true
+                if(w.activeFood?.site==TerrariumWorld.FoodSite.RIVER)riverFished=true
+            }
             if(w.elevation(w.position)>8f)climbed=true
         }
         check(w.position!=initial&&w.distanceWalked>0)
@@ -23,6 +29,7 @@ fun main(){
         check(w.drinks>0){"No water for seed $seed"}
         check(w.collected>8){"No relic for seed $seed"}
         check(saved==w.collected){"Collection wasn't saved"}
+        check(hid&&pondFished&&riverFished){"No hiding or fishing at both sites for seed $seed"}
         check(slept&&climbed){"No sleep or ascent for seed $seed"}
         totalFood+=w.eaten;totalRelics+=w.collected-8;totalDrinks+=w.drinks
         val time=w.elapsed;w.step(-1f);w.step(Float.NaN);check(w.elapsed==time)
@@ -36,5 +43,5 @@ fun main(){
     val max=CrystalCollection.tiers(Long.MAX_VALUE)
     check(max.dropLast(1).all{it in 0..8}&&max.last()>0)
     check(TerrariumWorld(1,99).collected==99L)
-    println("PASSED: 20 habitats; $totalFood food / $totalDrinks drinks / $totalRelics relics; all slept and climbed; base-nine and collection restore")
+    println("PASSED: 20 habitats; $totalFood food / $totalDrinks drinks / $totalRelics relics; all hid, fished at both sites, slept and climbed; base-nine and collection restore")
 }

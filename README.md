@@ -299,3 +299,9 @@ El consumo de energía, hambre y sed aumenta con la distancia recorrida, además
 - Peces saltan ocasionalmente, Digi espera y sumerge la cabeza; hierbas ocultan parte del cuerpo. Las perlas son más espaciadas; se conserva el contador y la conversión de cristales.
 - El terreno estático se rasteriza una sola vez; la simulación sigue suspendida fuera de pantalla o con movimiento reducido. Sin cambios en el Pomodoro ni en el almacenamiento de sesiones.
 - Verificación JVM: 20 semillas, 800 segundos simulados por semilla; rutas sin atravesar agua, consumo de las tres categorías, descanso, bebida y persistencia de cristales.
+
+### Android 0.4-beta.5 — terrario ampliado
+- Lienzo de 256 × 196 frente a 160 × 112, mayor altura adaptable en la pantalla de inicio, personaje relativamente más pequeño y más puntos de exploración.
+- Terreno enriquecido con estratos, sendero, rocas, raíces, árboles, cabaña con ventana, orillas y plantas acuáticas. Fondo y cuatro grupos de hierba se rasterizan y reutilizan; no hay texturas externas nuevas.
+- Hierbas ancladas al mundo y ordenadas por profundidad para ocultar el cuerpo. Postura articulada y gradual a partir de la imagen existente, con pies apoyados, piernas flexionadas y cabeza inclinada al esconderse, pescar o beber.
+- Viajes más largos en relación con el tamaño de Digi, conservación de las tres categorías de alimento, límite global de oportunidades y cristales. Pomodoro y datos sin cambios.

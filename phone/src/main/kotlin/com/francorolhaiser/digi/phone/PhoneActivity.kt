@@ -252,7 +252,10 @@ class PhoneActivity:Activity(){
         header("Digi",date)
         if(evaluating()){renderEvaluation();return}
         val art=PhoneSprite(this,world=habitat).apply{update(mood(),reduced,accent);bind(this){requestComment()}}
-        sprite=art;add(body,art,10,225)
+        sprite=art
+        val available=(resources.displayMetrics.widthPixels/resources.displayMetrics.density).toInt()
+        val habitatHeight=(minOf(available-28,500)*.80f).toInt().coerceIn(260,400)
+        add(body,art,6,habitatHeight)
         message=label("",14f,ivory).apply{gravity=Gravity.CENTER;setPadding(dp(8),dp(5),dp(8),dp(5));minHeight=dp(43);bind(this){if(comment!=null)tapComment() else requestComment()}}
         add(body,message!!,0)
         val proposal=state.adaptation.proposal
