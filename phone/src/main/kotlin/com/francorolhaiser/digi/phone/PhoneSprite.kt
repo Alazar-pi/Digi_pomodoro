@@ -23,6 +23,14 @@ internal class PhoneSprite(context:Context,private val celestial:Boolean=true,pr
     init{contentDescription=if(celestial)"Casa de Digi. Toca para hablar." else "Digi";importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_YES}
     companion object {
         private var sheet:Bitmap?=null
+        private var duckSheet:Bitmap?=null
+        @Synchronized private fun duckImage(c:Context):Bitmap=duckSheet?:c.assets.open("digi/chromium-trex-duck.png").use{
+            val b=requireNotNull(BitmapFactory.decodeStream(it,null,BitmapFactory.Options().apply{inScaled=false}))
+            require(b.width==236&&b.height==94)
+            val px=IntArray(b.width*b.height);b.getPixels(px,0,b.width,0,0,b.width,b.height)
+            for(i in px.indices){val p=px[i];px[i]=if(Color.alpha(p)>0&&Color.red(p)<160)Color.WHITE else Color.TRANSPARENT}
+            Bitmap.createBitmap(px,b.width,b.height,Bitmap.Config.ARGB_8888).also{b.recycle();duckSheet=it}
+        }
         /** Keep original artwork intact on disk. Make pale pixels transparent at render time. */
         @Synchronized private fun image(c:Context):Bitmap=sheet?:c.assets.open("digi/chromium-trex.png").use{
             val b=requireNotNull(BitmapFactory.decodeStream(it,null,BitmapFactory.Options().apply{inScaled=false}))
@@ -41,14 +49,14 @@ internal class PhoneSprite(context:Context,private val celestial:Boolean=true,pr
         val p=Path();p.moveTo(xy[0],xy[1]);for(i in 2 until xy.size step 2)p.lineTo(xy[i],xy[i+1]);p.close();paint.color=color;c.drawPath(p,paint)
     }
     private var scenery:Bitmap?=null
-    private var crouchAmount=0f
+    private var cameraX=Float.NaN
     private data class GrassClump(val x:Float,val y:Float,val variant:Int)
     private val grassClumps=mutableListOf<GrassClump>()
     private val grassTiles=arrayOfNulls<Bitmap>(4)
-    private val sceneW=256f
-    private val sceneH=196f
+    private val sceneW=416f
+    private val sceneH=366f
     private fun P(u:Float,v:Float)=TerrariumWorld.Point(u,v)
-    private fun pos(p:TerrariumWorld.Point)=PointF(round(128+(p.u-p.v)*116),round(54+(p.u+p.v)*54-world.elevation(p)*1.5f))
+    private fun pos(p:TerrariumWorld.Point)=PointF(round(208+(p.u-p.v)*197),round(112+(p.u+p.v)*112-world.elevation(p)*1.5f))
     private fun tile(c:Canvas,color:Int,vararg points:TerrariumWorld.Point){
         val xy=points.flatMap{val q=pos(it);listOf(q.x,q.y)}.toFloatArray()
         poly(c,color,*xy)
@@ -115,21 +123,21 @@ internal class PhoneSprite(context:Context,private val celestial:Boolean=true,pr
             rect(c,xr-3,yr+6+(i%3),3f,1f,0xff665746.toInt())
         }
         // A larger continuous ground mesh; no visible grid. Deliberate patches, not random rainbow noise.
-        for(k in 0..38)for(i in 0..19){
-            val j=k-i;if(j !in 0..19)continue
-            val u=i/20f;val v=j/20f
-            val e=world.elevation(P(u+.025f,v+.025f))
+        for(k in 0..62)for(i in 0..31){
+            val j=k-i;if(j !in 0..31)continue
+            val u=i/32f;val v=j/32f
+            val e=world.elevation(P(u+.015625f,v+.015625f))
             val shade=(e.coerceIn(0f,11f)*.75f).toInt()
             val patch=(sin(u*15+v*4)*2+cos(v*17-u*3)*2).toInt()
-            tile(c,Color.rgb(62+shade+patch,86+shade+patch,57+shade+patch),P(u,v),P(u+.05f,v),P(u+.05f,v+.05f),P(u,v+.05f))
+            tile(c,Color.rgb(62+shade+patch,86+shade+patch,57+shade+patch),P(u,v),P(u+.03125f,v),P(u+.03125f,v+.03125f),P(u,v+.03125f))
         }
         // Worn stepping path below the cabin, with irregular pale patches.
-        val trail=listOf(P(.23f,.24f),P(.30f,.35f),P(.39f,.43f),P(.46f,.56f),P(.58f,.66f),P(.73f,.65f))
+        val trail=listOf(P(.24f,.22f),P(.34f,.28f),P(.43f,.31f),P(.49f,.44f),P(.55f,.54f),P(.64f,.64f),P(.76f,.65f))
         for(i in 0 until trail.lastIndex){
             val a=pos(trail[i]);val b=pos(trail[i+1])
             poly(c,0xff7e8060.toInt(),a.x-4,a.y-2,a.x+3,a.y-2,b.x+4,b.y+2,b.x-3,b.y+2)
         }
-        for(i in 0..290){
+        for(i in 0..850){
             val p=P(rng.nextFloat(),rng.nextFloat())
             if(!world.isLand(p)||world.isGrass(p)||p.u+p.v>1.43f)continue
             val q=pos(p)
@@ -137,8 +145,19 @@ internal class PhoneSprite(context:Context,private val celestial:Boolean=true,pr
             if(i%23==0)grass(c,q.x,q.y)
             if(i%31==0)stone(c,q.x,q.y,2f+rng.nextInt(3))
         }
+        // Separate flowering meadow along the center-left, and stony clearing near the ridge.
+        for(i in 0..36){
+            val u=.35f+rng.nextFloat()*.19f;val v=.62f+rng.nextFloat()*.20f
+            val pt=P(u,v);if(!world.isLand(pt))continue
+            val q=pos(pt);grass(c,q.x,q.y)
+            rect(c,q.x,q.y-3,2f,1f,if(i%3==0)0xffd5b578.toInt() else 0xffb69ac7.toInt())
+        }
+        for(i in 0..20){
+            val q=pos(P(.52f+rng.nextFloat()*.24f,.16f+rng.nextFloat()*.13f))
+            stone(c,q.x,q.y,2f+rng.nextInt(5))
+        }
         // Rear cliff: a tall continuous face with broken ledges, strata, cracks and moss.
-        val heights=listOf(17f,23f,30f,27f,37f,32f,25f,31f,24f,18f,21f,14f,10f)
+        val heights=listOf(39f,48f,57f,66f,73f,67f,59f,63f,53f,46f,39f,30f,23f)
         for(i in 0..11){
             val a=pos(P(i/12f,0f));val b=pos(P((i+1)/12f,0f))
             val ha=heights[i];val hb=heights[i+1]
@@ -152,9 +171,9 @@ internal class PhoneSprite(context:Context,private val celestial:Boolean=true,pr
         }
         // Dense forest on the other rear edge. Individual canopies and exposed roots.
         val forestTrees=mutableListOf<Triple<Float,Float,Float>>()
-        for(i in 0..10){
-            forestTrees.add(Triple(.025f,.08f+i*.082f,22f+rng.nextInt(13)))
-            if(i%2==1)forestTrees.add(Triple(.09f,.08f+i*.082f,17f+rng.nextInt(9)))
+        for(i in 0..17){
+            forestTrees.add(Triple(.025f,.08f+i*.051f,22f+rng.nextInt(13)))
+            if(i%2==1)forestTrees.add(Triple(.09f,.08f+i*.051f,17f+rng.nextInt(9)))
         }
         forestTrees.addAll(listOf(Triple(.15f,.47f,19f),Triple(.13f,.76f,18f),Triple(.18f,.84f,17f)))
         forestTrees.sortedBy{it.first+it.second}.forEachIndexed{i,(u,v,h)->val q=pos(P(u,v));tree(c,q.x,q.y,h,i)}
@@ -171,10 +190,10 @@ internal class PhoneSprite(context:Context,private val celestial:Boolean=true,pr
             val u=.48f+i*.046f;val q=pos(P(u,1.46f-u));stone(c,q.x,q.y,2f+(i%3))
         }
         // Pond with gravel outline, submerged shallows and a few floating original lily pads.
-        tile(c,0xffa0a788.toInt(),P(.36f,.14f),P(.58f,.14f),P(.58f,.34f),P(.36f,.34f))
-        tile(c,0xff497c7b.toInt(),P(.38f,.16f),P(.56f,.16f),P(.56f,.32f),P(.38f,.32f))
-        tile(c,0xff305f6a.toInt(),P(.40f,.18f),P(.54f,.18f),P(.54f,.30f),P(.40f,.30f))
-        for((u,v) in listOf(.405f to .19f,.53f to .26f,.43f to .29f)){
+        tile(c,0xffa0a788.toInt(),P(.19f,.33f),P(.39f,.33f),P(.39f,.53f),P(.19f,.53f))
+        tile(c,0xff497c7b.toInt(),P(.21f,.35f),P(.37f,.35f),P(.37f,.51f),P(.21f,.51f))
+        tile(c,0xff305f6a.toInt(),P(.23f,.37f),P(.35f,.37f),P(.35f,.49f),P(.23f,.49f))
+        for((u,v) in listOf(.24f to .38f,.34f to .44f,.26f to .49f)){
             val q=pos(P(u,v));paint.color=0xff729d59.toInt();c.drawOval(q.x-3,q.y-1.5f,q.x+3,q.y+1.5f,paint)
             rect(c,q.x,q.y-2,2f,1f,0xffcdb78e.toInt())
         }
@@ -193,12 +212,12 @@ internal class PhoneSprite(context:Context,private val celestial:Boolean=true,pr
         rect(c,x+6,y-33,4f,8f,0xff5f6257.toInt())
         // Tall grass is a fixed spatial field and gets independently depth sorted with Digi.
         grassClumps.clear()
-        for(i in 0..7)for(j in 0..7){
-            val u=.54f+i*.034f+(rng.nextFloat()-.5f)*.011f
-            val v=.35f+j*.034f+(rng.nextFloat()-.5f)*.011f
+        for(i in 0..10)for(j in 0..11){
+            val u=.68f+i*.018f+(rng.nextFloat()-.5f)*.006f
+            val v=.35f+j*.019f+(rng.nextFloat()-.5f)*.006f
             val q=pos(P(u,v));grassClumps.add(GrassClump(q.x,q.y,i%4))
         }
-        for((u,v) in listOf(.59f to .20f,.60f to .27f,.62f to .32f,.34f to .22f,.35f to .30f,.50f to .35f,.69f to .22f,.83f to .54f)){
+        for((u,v) in listOf(.66f to .34f,.67f to .44f,.87f to .44f,.70f to .57f,.81f to .57f)){
             val q=pos(P(u,v));grassClumps.add(GrassClump(q.x,q.y,rng.nextInt(4)))
         }
         grassClumps.sortBy{it.y}
@@ -216,7 +235,7 @@ internal class PhoneSprite(context:Context,private val celestial:Boolean=true,pr
         paint.color=Color.WHITE;c.drawBitmap(bg,0f,0f,paint)
         // Collected pearls still exchange at a 9:1 rate.
         for(i in 0..4){
-            val q=pos(if(i<2)P(.425f+i*.06f,.24f) else P(.66f+(i-2)*.09f,.95f-(i-2)*.09f))
+            val q=pos(if(i<2)P(.25f+i*.06f,.43f) else P(.66f+(i-2)*.09f,.95f-(i-2)*.09f))
             val shift=sin(visualTime*.8f+i*1.7f)*2f
             rect(c,round(q.x+shift),q.y,4f,1f,0xffc0d7cd.toInt())
         }
@@ -243,9 +262,6 @@ internal class PhoneSprite(context:Context,private val celestial:Boolean=true,pr
             rect(c,q.x+3,q.y+1,2f,1f,0xffb7e0da.toInt())
         }
         world.relic?.let{val r=pos(it);crystal(c,r.x,r.y-2,crystalColors[0])}
-        paint.color=0xffa4b6ac.toInt();paint.textSize=5f;paint.typeface=Typeface.MONOSPACE
-        paint.textAlign=Paint.Align.LEFT;c.drawText("Cristales: ${world.collected}",10f,193f,paint)
-        paint.typeface=Typeface.DEFAULT
     }
     private fun frame():Int{
         if(still)return 0
@@ -263,36 +279,24 @@ internal class PhoneSprite(context:Context,private val celestial:Boolean=true,pr
     private fun drawDino(c:Canvas,x:Float,y:Float,size:Float,right:Boolean,frame:Int){
         val offset=frame*88
         val dst=RectF(x-size*.5f,y-size*94/88,x+size*.5f,y)
-        val crouch=if(celestial)crouchAmount else 0f
         c.save()
         if(!right)c.scale(-1f,1f,x,y)
-        if(!still){
-            if(celestial&&world.intent==TerrariumWorld.Intent.SLEEP)c.scale(1f,.91f,x,y)
-            if(celestial&&world.intent==TerrariumWorld.Intent.EAT)c.rotate(sin(visualTime*7f)*3f,x,y-size*.18f)
-        }
         val tint=0xfff4efdf.toInt()
-        val pixel=size/44f
-        if(crouch<.01f){
-            paint.color=Color.WHITE;paint.colorFilter=PorterDuffColorFilter(tint,PorterDuff.Mode.SRC_IN)
-            c.drawBitmap(image(context),Rect(offset,0,offset+88,94),dst,paint);paint.colorFilter=null
+        paint.color=Color.WHITE;paint.colorFilter=PorterDuffColorFilter(tint,PorterDuff.Mode.SRC_IN)
+        if(celestial&&world.crouching){
+            // Two untouched upstream duck frames, feet placed on the same baseline.
+            val f=if(!still&&world.moving)((world.distanceWalked*20).toInt() and 1) else 0
+            val duckWidth=size*118/88
+            c.drawBitmap(duckImage(context),Rect(f*118,0,(f+1)*118,94),RectF(x-size*.5f,y-size*94/88,x-size*.5f+duckWidth,y),paint)
+            paint.colorFilter=null
+        }else{
+            if(!still&&celestial&&world.intent==TerrariumWorld.Intent.SLEEP)c.scale(1f,.91f,x,y)
+            if(!still&&celestial&&world.intent==TerrariumWorld.Intent.EAT)c.rotate(sin(visualTime*7f)*3f,x,y-size*.18f)
+            c.drawBitmap(image(context),Rect(offset,0,offset+88,94),dst,paint)
+            paint.colorFilter=null
+            val pixel=size/44f
             if(!mouthOpen())rect(c,dst.left+32*pixel,dst.top+13*pixel,6*pixel,2*pixel,tint)
             if(blinking&&frame in 2..3)rect(c,dst.left+26*pixel,dst.top+5*pixel,2*pixel,2*pixel,tint)
-        }else{
-            // Articulated pose from the existing sprite: feet stay planted, lower body
-            // folds down, neck bends forward. No separate copied crouch asset.
-            val neckY=y-size*56/88*(1f-.47f*crouch)
-            val neckX=dst.left+size*50/88
-            val top=neckY-size*38/88
-            paint.color=Color.WHITE;paint.colorFilter=PorterDuffColorFilter(tint,PorterDuff.Mode.SRC_IN)
-            c.drawBitmap(image(context),Rect(offset,38,offset+88,94),RectF(dst.left,neckY,dst.right,y),paint)
-            c.save()
-            val angle=if(world.intent==TerrariumWorld.Intent.DIP||world.intent==TerrariumWorld.Intent.DRINK)74f else 53f
-            c.rotate(angle*crouch,neckX,neckY)
-            c.drawBitmap(image(context),Rect(offset,0,offset+88,38),RectF(dst.left,top,dst.right,neckY),paint)
-            paint.colorFilter=null
-            if(!mouthOpen())rect(c,dst.left+32*pixel,top+13*pixel,6*pixel,2*pixel,tint)
-            if(blinking&&frame in 2..3)rect(c,dst.left+26*pixel,top+5*pixel,2*pixel,2*pixel,tint)
-            c.restore()
         }
         c.restore()
     }
@@ -310,13 +314,16 @@ internal class PhoneSprite(context:Context,private val celestial:Boolean=true,pr
         }else blinking=false
         val w=width.toFloat();val h=height.toFloat()
         if(celestial){
-            val scale=min(w/sceneW,h/sceneH)
-            canvas.save();canvas.translate((w-sceneW*scale)/2,(h-sceneH*scale)/2);canvas.scale(scale,scale)
-            drawScene(canvas)
             val p=pos(world.position)
-            // Transitions in and out of crouching take a fraction of a second.
-            val desired=if(world.crouching)1f else 0f
-            crouchAmount=if(still)desired else (crouchAmount+(desired-crouchAmount)*(dt*12f).coerceIn(0f,1f))
+            // Height-first viewport; on narrow phones the camera travels with the creature.
+            val scale=h/sceneH
+            val centered=(w-sceneW*scale)/2
+            val minX=min(centered*2,centered);val maxX=max(0f,centered)
+            val desired=if(centered>=0)centered else (w*.5f-p.x*scale).coerceIn(minX,maxX)
+            cameraX=if(cameraX.isNaN()||still)desired else
+                (cameraX+(desired-cameraX)*(dt*4f).coerceIn(0f,1f)).coerceIn(minX,maxX)
+            canvas.save();canvas.translate(cameraX,(h-sceneH*scale)/2);canvas.scale(scale,scale)
+            drawScene(canvas)
             for(g in grassClumps)if(g.y<=p.y)tuft(canvas,g.x,g.y,g.variant)
             val sinceSec=(now-since)/1000f
             val jump=if(!still&&!world.crouching&&(mood==SpriteAnimation.CELEBRATE||mood==SpriteAnimation.HAPPY))abs(sin(sinceSec*6f))*4f else 0f
@@ -325,7 +332,8 @@ internal class PhoneSprite(context:Context,private val celestial:Boolean=true,pr
             val walkBob=if(!still&&world.moving)abs(sin(world.distanceWalked*46f))*.7f else 0f
             val fishing=world.intent in listOf(TerrariumWorld.Intent.FISH_WAIT,TerrariumWorld.Intent.DIP)
             val right=if(fishing){val q=pos(world.activeFood?.point?:world.pond);q.x>=p.x}else world.facingRight
-            drawDino(canvas,p.x,p.y-jump+eat-walkBob,25f,right,frame())
+            val dinoSize=min(25f,28f*resources.displayMetrics.density/scale)
+            drawDino(canvas,p.x,p.y-jump+eat-walkBob,dinoSize,right,frame())
             world.carriedFood?.let{foodIcon(canvas,p.x+if(right)12f else -12f,p.y-13,it)}
             if(world.intent==TerrariumWorld.Intent.DIP){
                 val splashX=p.x+if(right)17f else -17f
@@ -340,6 +348,10 @@ internal class PhoneSprite(context:Context,private val celestial:Boolean=true,pr
             if(world.intent==TerrariumWorld.Intent.DRINK){rect(canvas,p.x+if(world.facingRight)4f else -5f,p.y-6,1f,2f,0xff9ed4da.toInt())}
             if(world.intent==TerrariumWorld.Intent.SLEEP){rect(canvas,p.x+6,p.y-23,2f,1f,highlight);rect(canvas,p.x+8,p.y-26,3f,1f,highlight)}
             canvas.restore()
+            paint.color=0xffa4b6ac.toInt();paint.textSize=11f*resources.displayMetrics.scaledDensity
+            paint.typeface=Typeface.MONOSPACE;paint.textAlign=Paint.Align.LEFT
+            canvas.drawText("Cristales: ${world.collected}",8f*resources.displayMetrics.density,h-5f*resources.displayMetrics.density,paint)
+            paint.typeface=Typeface.DEFAULT
         }else{
             drawDino(canvas,w/2,h*.90f,min(w,h)*.74f,true,frame())
         }

@@ -51,6 +51,7 @@ class PhoneActivity:Activity(){
     private var comment:String?=null;private var commentStart=0L;private var commentFinished=0L
     private var lastApiReminder=false
     private var scroll:ScrollView?=null
+    private var homeDock:LinearLayout?=null
     private val ticker=object:Runnable{
         override fun run(){
             if(!foreground||destroyed)return
@@ -145,12 +146,14 @@ class PhoneActivity:Activity(){
         timer=null;progress=null;sprite=null;message=null;summary=null
         val root=column().apply{setBackgroundColor(bg)}
         val width=(resources.displayMetrics.widthPixels/resources.displayMetrics.density).toInt()
-        val horizontal=if(width>560)(width-500)/2 else 20
+        val horizontal=if(width>560)(width-500)/2 else if(page==0)10 else 20
         val viewport=ScrollView(this).apply{isFillViewport=false;isVerticalScrollBarEnabled=false;setClipToPadding(false)}
         scroll=viewport
         body=column().apply{setPadding(dp(horizontal),dp(15),dp(horizontal),dp(22))}
         viewport.addView(body,FrameLayout.LayoutParams(-1,-2));root.addView(viewport,LinearLayout.LayoutParams(-1,0,1f))
+        homeDock=if(page==0&&!evaluating())column().apply{setPadding(dp(horizontal),0,dp(horizontal),dp(4));setBackgroundColor(bg)} else null
         when(page){0->renderHome();1->if(showingDiary)renderDiary() else renderStats();else->renderSettings()}
+        homeDock?.takeIf{it.childCount>0}?.let{root.addView(it,LinearLayout.LayoutParams(-1,-2))}
         val nav=row().apply{setPadding(dp(horizontal),dp(6),dp(horizontal),dp(5));background=shape(bg,border,0)}
         listOf("◇" to "Digi","▥" to "Registro","⚙" to "Ajustes").forEachIndexed{i,(icon,name)->
             val item=column().apply{gravity=Gravity.CENTER;minimumHeight=dp(53);background=touch(bg)}
@@ -253,8 +256,8 @@ class PhoneActivity:Activity(){
         if(evaluating()){renderEvaluation();return}
         val art=PhoneSprite(this,world=habitat).apply{update(mood(),reduced,accent);bind(this){requestComment()}}
         sprite=art
-        val available=(resources.displayMetrics.widthPixels/resources.displayMetrics.density).toInt()
-        val habitatHeight=(minOf(available-28,500)*.80f).toInt().coerceIn(260,400)
+        val screenHeight=(resources.displayMetrics.heightPixels/resources.displayMetrics.density).toInt()
+        val habitatHeight=(screenHeight*.70f).toInt().coerceIn(260,760)
         add(body,art,6,habitatHeight)
         message=label("",14f,ivory).apply{gravity=Gravity.CENTER;setPadding(dp(8),dp(5),dp(8),dp(5));minHeight=dp(43);bind(this){if(comment!=null)tapComment() else requestComment()}}
         add(body,message!!,0)
@@ -269,24 +272,29 @@ class PhoneActivity:Activity(){
             val r=row();equal(r,button("Descansar",true){commit(Action.KeepRest)},6);equal(r,button("Saltar descanso"){commit(Action.SkipRest)},0);add(c,r,12)
             return
         }
-        val c=card(top=9)
+        val c=card(parent=homeDock?:body,top=0).apply{setPadding(dp(12),dp(8),dp(12),dp(8))}
         val focus=phase()==Phase.FOCUS
         val r=row();r.addView(label("●  "+if(focus)"Concentración" else if(longRest())"Descanso largo" else "Descanso",13f,if(focus)accent else 0xff92c9cb.toInt(),true),LinearLayout.LayoutParams(0,-2,1f))
         val index=if(focus)focusCount()%4+1 else ((focusCount()-1).coerceAtLeast(0)%4)+1
         r.addView(label("Ciclo $index de 4",11f,muted));add(c,r)
-        timer=label("25:00",56f,ivory).apply{typeface=Typeface.MONOSPACE;gravity=Gravity.CENTER;setSingleLine(true);setAutoSizeTextTypeUniformWithConfiguration(32,58,1,android.util.TypedValue.COMPLEX_UNIT_SP)}
-        add(c,timer!!,8,76)
+        timer=label("25:00",38f,ivory).apply{typeface=Typeface.MONOSPACE;gravity=Gravity.CENTER;setSingleLine(true);setAutoSizeTextTypeUniformWithConfiguration(22,40,1,android.util.TypedValue.COMPLEX_UNIT_SP)}
+        val control=row();control.addView(timer!!,LinearLayout.LayoutParams(0,dp(48),1f).apply{marginEnd=dp(8)})
         progress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=1000;progressTintList=ColorStateList.valueOf(if(focus)accent else 0xff92c9cb.toInt());progressBackgroundTintList=ColorStateList.valueOf(border)}
-        add(c,progress!!,3,5)
-        flexibleLine(c,"${state.settings.focusMinutes} min de foco","${restMinutes()} min de descanso",8)
         val main=if(state.running)"Ⅱ  Pausar" else if(state.paused)"▶  Reanudar" else if(focus)"▶  Iniciar sesión" else "▶  Iniciar descanso"
-        add(c,button(main,true){
+        equal(control,button(main,true){
             comment=null
             val action=when{state.running->Action.Pause;state.paused->Action.Resume;phase()==Phase.REST&&longRest()->Action.StartRest(restMinutes());else->Action.Start}
             commit(action)
             if(state.running){requestNotification();if(!PhoneEngine.exact(this)&&!lastApiReminder){lastApiReminder=true;Toast.makeText(this,"Activa alarmas exactas en Ajustes para avisos puntuales con pantalla apagada.",Toast.LENGTH_LONG).show()}}
-        },16,49)
-        if(state.running||state.paused)add(c,button("Cancelar sesión"){confirmCancel()},9)
+        },0,48)
+        add(c,control,4)
+        add(c,progress!!,3,4)
+        if(state.running||state.paused){
+            val actions=row()
+            actions.addView(label("${state.settings.focusMinutes} min / ${restMinutes()} min",11f,muted),LinearLayout.LayoutParams(0,-2,1f))
+            val cancel=label("Cancelar sesión",12f,accent,true).apply{gravity=Gravity.CENTER;minimumHeight=dp(32);setPadding(dp(8),0,dp(8),0);bind(this){confirmCancel()}}
+            actions.addView(cancel,LinearLayout.LayoutParams(-2,dp(32)));add(c,actions,0)
+        }else flexibleLine(c,"${state.settings.focusMinutes} min de foco","${restMinutes()} min de descanso",5)
         summary=label("",13f,muted).apply{setPadding(dp(3),dp(1),dp(3),0)}
         add(body,summary!!,15);updateSummary()
     }

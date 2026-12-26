@@ -305,3 +305,10 @@ El consumo de energía, hambre y sed aumenta con la distancia recorrida, además
 - Terreno enriquecido con estratos, sendero, rocas, raíces, árboles, cabaña con ventana, orillas y plantas acuáticas. Fondo y cuatro grupos de hierba se rasterizan y reutilizan; no hay texturas externas nuevas.
 - Hierbas ancladas al mundo y ordenadas por profundidad para ocultar el cuerpo. Postura articulada y gradual a partir de la imagen existente, con pies apoyados, piernas flexionadas y cabeza inclinada al esconderse, pescar o beber.
 - Viajes más largos en relación con el tamaño de Digi, conservación de las tres categorías de alimento, límite global de oportunidades y cristales. Pomodoro y datos sin cambios.
+
+### Android 0.4-beta.6 — mundo más extenso
+- Lienzo 416 × 366 y escala física del mundo 2,10 (antes 1,35); 25 destinos de exploración en lugar de 12. Mayor distancia real por trayecto, velocidad reajustada y un claro con flores y zona de cantos rodados. El ancho del personaje se limita a 28 dp en el terrario.
+- Acantilado notablemente más alto y elevación del terreno asimétrica; estanque al oeste cerca del bosque, hierbas altas al este y navegación recalculada.
+- Cámara lateral que sigue a Digi suavemente en pantallas estrechas, terrario de 70% de la altura de pantalla con desplazamiento vertical disponible, Pomodoro compacto fijo bajo la vista.
+- Dos cuadros de agacharse importados sin redibujar de la hoja original oficial de Chromium, conservando licencia y atribución. Digi baja y levanta el cuerpo de forma intermitente dentro de las hierbas, y usa la misma postura en pesca y bebida.
+- Prueba de 20 hábitats de 1200 segundos virtuales: verifica ambas posturas en hierba, ambos lugares de pesca, comida, agua, sueño, perlas, navegación y desnivel asimétrico.

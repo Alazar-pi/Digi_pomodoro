@@ -23,15 +23,25 @@ internal class TerrariumWorld(seed:Int=Random.nextInt(),startingCollected:Long=0
     data class Opportunity(val site:FoodSite,val point:Point,val approach:Point)
     enum class Intent { EXPLORE, IDLE, FOOD, SEARCH, FISH_WAIT, DIP, CARRY_FOOD, EAT, WATER, DRINK, RELIC, RETURN, SLEEP }
     private val rng=Random(seed)
-    val home=Point(.20f,.21f)
-    val pond=Point(.47f,.24f)
-    val pondBank=Point(.575f,.305f)
+    val home=Point(.22f,.19f)
+    val pond=Point(.29f,.43f)
+    val pondBank=Point(.39f,.48f)
     val river=Point(.80f,.76f)
     val riverBank=Point(.77f,.65f)
     val forest=Point(.18f,.62f)
-    val grassland=Point(.61f,.44f)
+    val grassland=Point(.75f,.46f)
     val water=riverBank
-    private val sites=listOf(Point(.15f,.48f),Point(.30f,.67f),Point(.61f,.39f),Point(.76f,.54f),Point(.53f,.72f),Point(.72f,.19f),Point(.23f,.85f),Point(.86f,.15f),Point(.37f,.46f),Point(.44f,.86f),Point(.85f,.36f),home)
+    // Normalized coordinates map to a larger physical world (not a camera zoom).
+    val worldLength=2.10f
+    private val sites=listOf(
+        Point(.12f,.28f),Point(.15f,.56f),Point(.18f,.72f),Point(.20f,.87f),
+        Point(.34f,.65f),Point(.33f,.82f),Point(.47f,.82f),Point(.52f,.68f),
+        Point(.62f,.70f),Point(.81f,.57f),Point(.74f,.43f),Point(.70f,.53f),
+        Point(.86f,.34f),Point(.91f,.24f),Point(.74f,.16f),Point(.58f,.13f),
+        Point(.44f,.18f),Point(.50f,.31f),Point(.54f,.48f),Point(.43f,.55f),
+        Point(.63f,.35f),Point(.64f,.57f),Point(.39f,.29f),Point(.12f,.42f),home
+    )
+    val explorationSiteCount get()=sites.size
     var position=Point(.39f,.49f); private set
     var target=sites[1]; private set
     private var route=emptyList<Point>()
@@ -67,18 +77,23 @@ internal class TerrariumWorld(seed:Int=Random.nextInt(),startingCollected:Long=0
     private val cooldown=FloatArray(3)
     private var nextFishPond=rng.nextBoolean()
     private var wait=0f
-    fun isGrass(p:Point)=p.u in .54f.. .76f&&p.v in .35f.. .56f
+    fun isGrass(p:Point)=p.u in .68f.. .86f&&p.v in .35f.. .56f
     val hiddenByGrass get()=isGrass(position)
-    val crouching get()=hiddenByGrass||intent==Intent.FISH_WAIT||intent==Intent.DIP||intent==Intent.DRINK
+    private var wasInGrass=false
+    private var sneak=true
+    private var sneakRemaining=0f
+    val crouching get()=(hiddenByGrass&&(sneak||intent==Intent.SEARCH))||intent==Intent.FISH_WAIT||intent==Intent.DIP||intent==Intent.DRINK
     val actionRemaining get()=wait.coerceAtLeast(0f)
     // Elevation falls from the far walls toward the foreground. The river is below the front bank.
     fun elevation(p:Point):Float{
-        val rear=((.43f-minOf(p.u,p.v))/.32f).coerceIn(0f,1f)*11f
+        val cliff=((.48f-p.v)/.40f).coerceIn(0f,1f)*22f
+        val forest=((.25f-p.u)/.21f).coerceIn(0f,1f)*6f
+        val rear=maxOf(cliff,forest)
         val front=((p.u+p.v-1.38f)/.16f).coerceIn(0f,1f)*5f
         return rear-front
     }
     fun isLand(p:Point)=p.u in .06f.. .94f&&p.v in .06f.. .94f&&p.u+p.v<=1.46f&&
-        !(p.u>.38f&&p.u<.56f&&p.v>.16f&&p.v<.32f)
+        !(p.u>.21f&&p.u<.37f&&p.v>.35f&&p.v<.51f)
     private fun dist(a:Point,b:Point)=hypot(a.u-b.u,a.v-b.v)
     private fun clear(a:Point,b:Point):Boolean{
         if(!isLand(a)||!isLand(b))return false
@@ -90,12 +105,12 @@ internal class TerrariumWorld(seed:Int=Random.nextInt(),startingCollected:Long=0
             lo=maxOf(lo,minOf(t1,t2));hi=minOf(hi,maxOf(t1,t2))
             return lo<=hi
         }
-        return !(slab(a.u,b.u-a.u,.377f,.563f)&&slab(a.v,b.v-a.v,.157f,.323f))
+        return !(slab(a.u,b.u-a.u,.207f,.373f)&&slab(a.v,b.v-a.v,.347f,.513f))
     }
     // Four shore waypoints + a tiny visibility graph: never walk through the pond.
     internal fun path(a:Point,b:Point):List<Point>{
         if(clear(a,b))return listOf(b)
-        val nodes=listOf(a,b,Point(.35f,.13f),Point(.59f,.13f),Point(.59f,.35f),Point(.35f,.35f))
+        val nodes=listOf(a,b,Point(.18f,.32f),Point(.40f,.32f),Point(.40f,.54f),Point(.18f,.54f))
         val costs=FloatArray(nodes.size){Float.POSITIVE_INFINITY};costs[0]=0f
         val prev=IntArray(nodes.size){-1};val used=BooleanArray(nodes.size)
         repeat(nodes.size){
@@ -114,7 +129,7 @@ internal class TerrariumWorld(seed:Int=Random.nextInt(),startingCollected:Long=0
     private fun pick()=sites.filter{it!=position}.random(rng)
     private fun newOffer(type:FoodType):Opportunity=when(type){
         FoodType.FOREST->{val p=Point(.12f+rng.nextFloat()*.12f,.53f+rng.nextFloat()*.16f);Opportunity(FoodSite.FOREST,p,p)}
-        FoodType.GRASS->{val p=Point(.57f+rng.nextFloat()*.13f,.38f+rng.nextFloat()*.12f);Opportunity(FoodSite.GRASS,p,p)}
+        FoodType.GRASS->{val p=Point(.70f+rng.nextFloat()*.13f,.37f+rng.nextFloat()*.16f);Opportunity(FoodSite.GRASS,p,p)}
         FoodType.FISH->{
             val result=if(nextFishPond)Opportunity(FoodSite.POND,pond,pondBank) else Opportunity(FoodSite.RIVER,river,riverBank)
             nextFishPond=!nextFishPond;result
@@ -150,7 +165,7 @@ internal class TerrariumWorld(seed:Int=Random.nextInt(),startingCollected:Long=0
     }
     private fun travel(to:Point){
         val flat=dist(position,to);val rise=(elevation(to)-elevation(position))/62f
-        val d=sqrt(flat*flat+rise*rise)*1.35f
+        val d=sqrt(flat*flat+rise*rise)*worldLength
         distanceWalked+=d;generalHunger=(generalHunger+d*.07f).coerceAtMost(1f)
         for(i in diet.indices)diet[i]=(diet[i]+d*.034f).coerceAtMost(1f)
         thirst=(thirst+d*.095f).coerceAtMost(1f);energy=(energy-d*.032f).coerceAtLeast(0f)
@@ -182,6 +197,12 @@ internal class TerrariumWorld(seed:Int=Random.nextInt(),startingCollected:Long=0
         if(!seconds.isFinite()||seconds<=0f)return
         val dt=seconds.coerceAtMost(.1f)
         elapsed+=dt
+        if(hiddenByGrass){
+            if(!wasInGrass){sneak=true;sneakRemaining=1.6f+rng.nextFloat()*2.1f}
+            sneakRemaining-=dt
+            if(sneakRemaining<=0f){sneak=!sneak;sneakRemaining=if(sneak)1.1f+rng.nextFloat()*2.4f else .65f+rng.nextFloat()*1.4f}
+        }
+        wasInGrass=hiddenByGrass
         generalHunger=(generalHunger+dt*.0015f).coerceAtMost(1f)
         for(i in diet.indices){diet[i]=(diet[i]+dt*.0006f).coerceAtMost(1f);cooldown[i]=(cooldown[i]-dt).coerceAtLeast(0f)}
         thirst=(thirst+dt*.002f).coerceAtMost(1f)
@@ -216,7 +237,7 @@ internal class TerrariumWorld(seed:Int=Random.nextInt(),startingCollected:Long=0
         if(leg>=route.size){go(intent,target);if(route.isEmpty())return}
         val dest=route[leg];val d=dist(position,dest)
         val climbing=elevation(dest)>elevation(position)+.2f
-        val speed=(if(intent==Intent.EXPLORE).16f else .21f)*(if(climbing).78f else 1f)
+        val speed=(if(intent==Intent.EXPLORE).115f else .15f)*(if(climbing).78f else 1f)
         if(d<=speed*dt+.001f){
             travel(dest);leg++;moving=false
             if(leg>=route.size)arrive()
