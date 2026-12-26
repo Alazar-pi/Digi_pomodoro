@@ -2,24 +2,36 @@ package com.francorolhaiser.digi.phone
 
 /** JVM-only test for autonomous life; no Android simulator required. */
 fun main(){
-    var totalFood=0;var totalRelics=0
+    var totalFood=0;var totalRelics=0L;var totalDrinks=0
     repeat(20){seed->
-        val w=TerrariumWorld(seed)
+        var saved=8L
+        val w=TerrariumWorld(seed,8L){saved=it}
         val initial=w.position
-        var slept=false
-        repeat(3600){
+        var slept=false;var climbed=false
+        repeat(4800){
             w.step(.05f)
             check(w.position.u in 0f..1f&&w.position.v in 0f..1f)
-            check(w.energy in 0f..1f&&w.hunger in 0f..1f)
+            check(w.energy in 0f..1f&&w.hunger in 0f..1f&&w.thirst in 0f..1f)
             if(w.intent==TerrariumWorld.Intent.SLEEP)slept=true
+            if(w.elevation(w.position)>8f)climbed=true
         }
-        check(w.position!=initial)
+        check(w.position!=initial&&w.distanceWalked>0)
         check(w.eaten>0){"No food for seed $seed"}
-        check(w.collected>0){"No relic for seed $seed"}
-        check(slept){"No sleep for seed $seed"}
-        totalFood+=w.eaten;totalRelics+=w.collected
+        check(w.drinks>0){"No water for seed $seed"}
+        check(w.collected>8){"No relic for seed $seed"}
+        check(saved==w.collected){"Collection wasn't saved"}
+        check(slept&&climbed){"No sleep or ascent for seed $seed"}
+        totalFood+=w.eaten;totalRelics+=w.collected-8;totalDrinks+=w.drinks
         val time=w.elapsed;w.step(-1f);w.step(Float.NaN);check(w.elapsed==time)
         w.step(1000f);check(w.elapsed-time<.101f)
     }
-    println("PASSED: 20 simulated habitats; $totalFood food / $totalRelics relics; all slept; bounds and delta clamp")
+    check(CrystalCollection.tiers(8)[0]==8L)
+    check(CrystalCollection.tiers(9).take(2)==listOf(0L,1L))
+    check(CrystalCollection.tiers(81).take(3)==listOf(0L,0L,1L))
+    val black=CrystalCollection.tiers(CrystalCollection.BLACK_VALUE)
+    check(black.last()==1L&&black.dropLast(1).all{it==0L})
+    val max=CrystalCollection.tiers(Long.MAX_VALUE)
+    check(max.dropLast(1).all{it in 0..8}&&max.last()>0)
+    check(TerrariumWorld(1,99).collected==99L)
+    println("PASSED: 20 habitats; $totalFood food / $totalDrinks drinks / $totalRelics relics; all slept and climbed; base-nine and collection restore")
 }

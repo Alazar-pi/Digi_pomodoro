@@ -25,9 +25,9 @@ import kotlin.math.ceil
 
 /** Native, phone-first interface. All scores and findings come from durable local records. */
 class PhoneActivity:Activity(){
-    private val bg=0xff0d0b12.toInt();private val panel=0xff18131f.toInt()
-    private val border=0xff392e43.toInt();private val ivory=0xfff2e5de.toInt();private val muted=0xffaa9bb3.toInt()
-    private val palette=intArrayOf(0xffe6c38e.toInt(),0xffbda0d0.toInt(),0xffe8d6cb.toInt(),0xff92c2d1.toInt(),0xffa7c6aa.toInt(),0xffe0a8b7.toInt())
+    private val bg=0xff0c1514.toInt();private val panel=0xff162321.toInt()
+    private val border=0xff30443f.toInt();private val ivory=0xfff4efdf.toInt();private val muted=0xffa4b6ac.toInt()
+    private val palette=intArrayOf(0xffb4d3ab.toInt(),0xffb7b8d5.toInt(),0xffe5dfbe.toInt(),0xff91c2c3.toInt(),0xffd2b98b.toInt(),0xffdca7a0.toInt())
     private val prefs get()=PhoneEngine.prefs(this)
     private val accent get()=palette[prefs.getInt("accent",0).coerceIn(palette.indices)]
     private val reduced get()=!prefs.getBoolean("animation",true)
@@ -44,7 +44,7 @@ class PhoneActivity:Activity(){
     private var diary:List<PhoneHistoryStore.DiaryEntry> = emptyList()
     private var dataReady=false;private var dataError=false
     private var refreshing=false;private var refreshAgain=false;private var analyzedDate:LocalDate?=null
-    private val habitat=TerrariumWorld()
+    private val habitat by lazy { TerrariumWorld(startingCollected=prefs.getLong("terrarium_crystals",0L),onCollect={prefs.edit().putLong("terrarium_crystals",it).apply()}) }
     private var timer:TextView?=null;private var progress:ProgressBar?=null;private var sprite:PhoneSprite?=null
     private var message:TextView?=null;private var summary:TextView?=null
     private var reaction:SpriteAnimation?=null;private var reactionUntil=0L
@@ -112,7 +112,7 @@ class PhoneActivity:Activity(){
     }
     private fun button(s:String,primary:Boolean=false,selected:Boolean=false,enabled:Boolean=true,action:()->Unit)=TextView(this).apply{
         text=s;textSize=if(primary)15f else 13f;gravity=Gravity.CENTER
-        setTextColor(if(primary||selected)0xff241b24.toInt() else if(enabled)ivory else muted)
+        setTextColor(if(primary||selected)0xff14241d.toInt() else if(enabled)ivory else muted)
         typeface=Typeface.create("sans-serif",Typeface.BOLD);includeFontPadding=false
         setPadding(dp(9),dp(8),dp(9),dp(8));minHeight=dp(45)
         background=touch(if(primary||selected)accent else panel,if(primary||selected)Color.TRANSPARENT else border,12)
@@ -134,7 +134,7 @@ class PhoneActivity:Activity(){
         val r=row();r.addView(label(left,12f,muted),LinearLayout.LayoutParams(0,-2,1f));r.addView(label(right,12f,accent,true));add(parent,r,top)
     }
     private fun header(title:String,right:String=""){
-        val r=row();val mark=label("✧",25f,accent,true).apply{gravity=Gravity.CENTER}
+        val r=row();val mark=label("◇",25f,accent,true).apply{gravity=Gravity.CENTER}
         r.addView(mark,LinearLayout.LayoutParams(dp(30),dp(34)))
         val t=label(title,23f,ivory,true);r.addView(t,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(7)})
         if(right.isNotEmpty())r.addView(label(right,11f,muted))
@@ -152,7 +152,7 @@ class PhoneActivity:Activity(){
         viewport.addView(body,FrameLayout.LayoutParams(-1,-2));root.addView(viewport,LinearLayout.LayoutParams(-1,0,1f))
         when(page){0->renderHome();1->if(showingDiary)renderDiary() else renderStats();else->renderSettings()}
         val nav=row().apply{setPadding(dp(horizontal),dp(6),dp(horizontal),dp(5));background=shape(bg,border,0)}
-        listOf("✧" to "Digi","▥" to "Registro","⚙" to "Ajustes").forEachIndexed{i,(icon,name)->
+        listOf("◇" to "Digi","▥" to "Registro","⚙" to "Ajustes").forEachIndexed{i,(icon,name)->
             val item=column().apply{gravity=Gravity.CENTER;minimumHeight=dp(53);background=touch(bg)}
             add(item,label(icon,21f,if(page==i)accent else muted).apply{gravity=Gravity.CENTER})
             add(item,label(name,11f,if(page==i)accent else muted,page==i).apply{gravity=Gravity.CENTER},3)
@@ -268,12 +268,12 @@ class PhoneActivity:Activity(){
         }
         val c=card(top=9)
         val focus=phase()==Phase.FOCUS
-        val r=row();r.addView(label("●  "+if(focus)"Concentración" else if(longRest())"Descanso largo" else "Descanso",13f,if(focus)accent else 0xffa5b8dc.toInt(),true),LinearLayout.LayoutParams(0,-2,1f))
+        val r=row();r.addView(label("●  "+if(focus)"Concentración" else if(longRest())"Descanso largo" else "Descanso",13f,if(focus)accent else 0xff92c9cb.toInt(),true),LinearLayout.LayoutParams(0,-2,1f))
         val index=if(focus)focusCount()%4+1 else ((focusCount()-1).coerceAtLeast(0)%4)+1
         r.addView(label("Ciclo $index de 4",11f,muted));add(c,r)
         timer=label("25:00",56f,ivory).apply{typeface=Typeface.MONOSPACE;gravity=Gravity.CENTER;setSingleLine(true);setAutoSizeTextTypeUniformWithConfiguration(32,58,1,android.util.TypedValue.COMPLEX_UNIT_SP)}
         add(c,timer!!,8,76)
-        progress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=1000;progressTintList=ColorStateList.valueOf(if(focus)accent else 0xffa5b8dc.toInt());progressBackgroundTintList=ColorStateList.valueOf(border)}
+        progress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=1000;progressTintList=ColorStateList.valueOf(if(focus)accent else 0xff92c9cb.toInt());progressBackgroundTintList=ColorStateList.valueOf(border)}
         add(c,progress!!,3,5)
         flexibleLine(c,"${state.settings.focusMinutes} min de foco","${restMinutes()} min de descanso",8)
         val main=if(state.running)"Ⅱ  Pausar" else if(state.paused)"▶  Reanudar" else if(focus)"▶  Iniciar sesión" else "▶  Iniciar descanso"
@@ -465,10 +465,10 @@ private class PhoneChart(context:android.content.Context,private val values:List
     override fun onDraw(c:Canvas){
         super.onDraw(c);if(values.isEmpty())return
         val d=resources.displayMetrics.density;val bottom=height-19*d;val top=8*d;val spacing=width/values.size.toFloat()
-        paint.color=0xff44334c.toInt();c.drawLine(0f,bottom,width.toFloat(),bottom,paint)
+        paint.color=0xff30443f.toInt();c.drawLine(0f,bottom,width.toFloat(),bottom,paint)
         val peak=values.maxOrNull()?:0.0
-        values.forEachIndexed{i,v->if(v>0){paint.color=if(v==peak)color else 0xff806b91.toInt();c.drawRoundRect(i*spacing+spacing*.16f,bottom-(bottom-top)*(v/maximum).coerceIn(0.0,1.0).toFloat(),(i+1)*spacing-spacing*.16f,bottom,3*d,3*d,paint)}}
-        paint.color=0xffaa9bb3.toInt();paint.textSize=10*d;paint.textAlign=Paint.Align.CENTER
+        values.forEachIndexed{i,v->if(v>0){paint.color=if(v==peak)color else 0xff658678.toInt();c.drawRoundRect(i*spacing+spacing*.16f,bottom-(bottom-top)*(v/maximum).coerceIn(0.0,1.0).toFloat(),(i+1)*spacing-spacing*.16f,bottom,3*d,3*d,paint)}}
+        paint.color=0xffa4b6ac.toInt();paint.textSize=10*d;paint.textAlign=Paint.Align.CENTER
         ticks.forEachIndexed{i,v->val x=if(ticks.size==1)width/2f else 12*d+i*(width-24*d)/(ticks.size-1);c.drawText(v,x,height-3*d,paint)}
     }
 }
