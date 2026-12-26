@@ -15,19 +15,37 @@ internal object CrystalCollection {
     }
 }
 
-/** Independent, visible-only little world. Seconds are simulation time, never Pomodoro time. */
+/** Local habitat: three dietary needs, bounded opportunities, visible-only simulation. */
 internal class TerrariumWorld(seed:Int=Random.nextInt(),startingCollected:Long=0L,private val onCollect:(Long)->Unit={}) {
     data class Point(val u:Float,val v:Float)
-    enum class Intent { EXPLORE, IDLE, FOOD, EAT, WATER, DRINK, RELIC, RETURN, SLEEP }
+    enum class FoodType { FOREST, GRASS, FISH }
+    enum class FoodSite(val type:FoodType) { FOREST(FoodType.FOREST), GRASS(FoodType.GRASS), POND(FoodType.FISH), RIVER(FoodType.FISH) }
+    data class Opportunity(val site:FoodSite,val point:Point,val approach:Point)
+    enum class Intent { EXPLORE, IDLE, FOOD, SEARCH, FISH_WAIT, DIP, CARRY_FOOD, EAT, WATER, DRINK, RELIC, RETURN, SLEEP }
     private val rng=Random(seed)
-    val home=Point(.18f,.29f)
-    val water=Point(.83f,.23f)
-    private val sites=listOf(Point(.22f,.68f),Point(.65f,.7f),Point(.80f,.48f),Point(.47f,.79f),Point(.37f,.49f),Point(.84f,.73f))
-    var position=Point(.42f,.47f); private set
+    val home=Point(.20f,.21f)
+    val pond=Point(.47f,.24f)
+    val pondBank=Point(.60f,.35f)
+    val river=Point(.80f,.76f)
+    val riverBank=Point(.77f,.65f)
+    val forest=Point(.18f,.62f)
+    val grassland=Point(.61f,.44f)
+    val water=riverBank
+    private val sites=listOf(Point(.15f,.48f),Point(.30f,.67f),Point(.61f,.39f),Point(.76f,.54f),Point(.53f,.72f),Point(.72f,.19f),home)
+    var position=Point(.39f,.49f); private set
     var target=sites[1]; private set
-    var food:Point?=null; private set
+    private var route=emptyList<Point>()
+    private var leg=0
+    private val offers=mutableListOf<Opportunity>()
+    val opportunities:List<Opportunity> get()=offers
+    private var selected:Opportunity?=null
+    val activeFood get()=selected
+    var carriedFood:FoodType?=null; private set
     var relic:Point?=null; private set
-    var hunger=.37f; private set
+    private var generalHunger=.37f
+    private val diet=FloatArray(3){.32f}
+    val hunger:Float get()=maxOf(generalHunger,(diet.maxOrNull()?:0f)*.9f)
+    fun need(type:FoodType)=diet[type.ordinal]
     var thirst=.34f; private set
     var energy=.85f; private set
     var distanceWalked=0f; private set
@@ -37,89 +55,172 @@ internal class TerrariumWorld(seed:Int=Random.nextInt(),startingCollected:Long=0
     var carried=false; private set
     var collected=startingCollected.coerceAtLeast(0L); private set
     var eaten=0; private set
+    private val meals=IntArray(3)
+    fun mealsOf(type:FoodType)=meals[type.ordinal]
     var drinks=0; private set
     var elapsed=0f; private set
-    private var foodIn=3.5f
-    private var relicIn=9f
+    var fishJump=0f; private set
+    var jumpedSite:FoodSite?=null; private set
+    private var jumpIn=2f
+    private var spawnIn=2.4f
+    private var relicIn=19f+rng.nextFloat()*15f
+    private val cooldown=FloatArray(3)
+    private var nextFishPond=rng.nextBoolean()
     private var wait=0f
-    fun elevation(p:Point)=((p.u-.53f)/.18f).coerceIn(0f,1f)*9f
-    private fun pick(exclude:Point?=null)=sites.filter{it!=exclude}.random(rng)
-    private fun spawn(exclude:Point?):Point{
-        repeat(12){
-            val p=Point(.20f+rng.nextFloat()*.68f,.40f+rng.nextFloat()*.44f)
-            if(exclude==null||hypot(p.u-exclude.u,p.v-exclude.v)>.12f)return p
-        }
-        return pick(exclude)
+    val hiddenByGrass get()=position.u in .54f.. .74f&&position.v in .35f.. .53f
+    val actionRemaining get()=wait.coerceAtLeast(0f)
+    // Elevation falls from the far walls toward the foreground. The river is below the front bank.
+    fun elevation(p:Point):Float{
+        val rear=((.43f-minOf(p.u,p.v))/.32f).coerceIn(0f,1f)*11f
+        val front=((p.u+p.v-1.38f)/.16f).coerceIn(0f,1f)*5f
+        return rear-front
     }
+    fun isLand(p:Point)=p.u in .06f.. .94f&&p.v in .06f.. .94f&&p.u+p.v<=1.46f&&
+        !(p.u>.38f&&p.u<.56f&&p.v>.16f&&p.v<.32f)
+    private fun dist(a:Point,b:Point)=hypot(a.u-b.u,a.v-b.v)
+    private fun clear(a:Point,b:Point):Boolean{
+        if(!isLand(a)||!isLand(b))return false
+        // Exact segment/rectangle intersection, with a narrow safety margin.
+        var lo=0f;var hi=1f
+        fun slab(origin:Float,delta:Float,min:Float,max:Float):Boolean{
+            if(kotlin.math.abs(delta)<1e-7f)return origin in min..max
+            val t1=(min-origin)/delta;val t2=(max-origin)/delta
+            lo=maxOf(lo,minOf(t1,t2));hi=minOf(hi,maxOf(t1,t2))
+            return lo<=hi
+        }
+        return !(slab(a.u,b.u-a.u,.377f,.563f)&&slab(a.v,b.v-a.v,.157f,.323f))
+    }
+    // Four shore waypoints + a tiny visibility graph: never walk through the pond.
+    internal fun path(a:Point,b:Point):List<Point>{
+        if(clear(a,b))return listOf(b)
+        val nodes=listOf(a,b,Point(.35f,.13f),Point(.59f,.13f),Point(.59f,.35f),Point(.35f,.35f))
+        val costs=FloatArray(nodes.size){Float.POSITIVE_INFINITY};costs[0]=0f
+        val prev=IntArray(nodes.size){-1};val used=BooleanArray(nodes.size)
+        repeat(nodes.size){
+            val i=nodes.indices.filter{!used[it]}.minByOrNull{costs[it]}?:return@repeat
+            if(!costs[i].isFinite())return@repeat
+            used[i]=true
+            for(j in nodes.indices)if(!used[j]&&clear(nodes[i],nodes[j])){
+                val d=costs[i]+dist(nodes[i],nodes[j]);if(d<costs[j]){costs[j]=d;prev[j]=i}
+            }
+        }
+        if(prev[1]<0)return emptyList()
+        val result=mutableListOf<Point>();var i=1
+        while(i!=0){result.add(nodes[i]);i=prev[i]}
+        return result.asReversed()
+    }
+    private fun pick()=sites.filter{it!=position}.random(rng)
+    private fun newOffer(type:FoodType):Opportunity=when(type){
+        FoodType.FOREST->{val p=Point(.12f+rng.nextFloat()*.12f,.53f+rng.nextFloat()*.16f);Opportunity(FoodSite.FOREST,p,p)}
+        FoodType.GRASS->{val p=Point(.57f+rng.nextFloat()*.13f,.38f+rng.nextFloat()*.12f);Opportunity(FoodSite.GRASS,p,p)}
+        FoodType.FISH->{
+            val result=if(nextFishPond)Opportunity(FoodSite.POND,pond,pondBank) else Opportunity(FoodSite.RIVER,river,riverBank)
+            nextFishPond=!nextFishPond;result
+        }
+    }
+    private fun spawnOpportunity(){
+        // Shared spawn clock, no more than 2 active resources, no more than one per diet type.
+        if(offers.size>=2)return
+        val types=FoodType.entries.filter{cooldown[it.ordinal]<=0f&&offers.none{o->o.site.type==it}}
+        val type=types.maxByOrNull{diet[it.ordinal]+rng.nextFloat()*.15f}?:return
+        offers.add(newOffer(type))
+    }
+    private fun go(next:Intent,p:Point){
+        val path=path(position,p)
+        if(path.isEmpty()){begin(Intent.IDLE,.6f);return}
+        intent=next;target=p;route=path;leg=0;wait=0f
+    }
+    private fun begin(next:Intent,duration:Float){intent=next;wait=duration;moving=false}
     private fun decide(){
+        val best=offers.maxByOrNull{diet[it.site.type.ordinal]}
         when {
+            carriedFood!=null -> go(Intent.CARRY_FOOD,home)
             carried -> go(Intent.RETURN,home)
-            energy<.19f -> go(Intent.RETURN,home)
-            thirst>.55f&&(food==null||thirst>=hunger) -> go(Intent.WATER,water)
-            food!=null && hunger>.43f -> go(Intent.FOOD,food!!)
+            energy<.18f -> go(Intent.RETURN,home)
+            thirst>.55f&&thirst>=hunger -> go(Intent.WATER,water)
+            best!=null&&(hunger>.40f||diet[best.site.type.ordinal]>.43f)->{
+                selected=best;go(Intent.FOOD,best.approach)
+            }
             thirst>.50f -> go(Intent.WATER,water)
             relic!=null -> go(Intent.RELIC,relic!!)
-            else -> go(Intent.EXPLORE,pick(position))
+            else -> go(Intent.EXPLORE,pick())
         }
     }
-    private fun go(next:Intent,p:Point){intent=next;target=p;wait=0f}
-    private fun begin(next:Intent,duration:Float){intent=next;wait=duration;moving=false}
     private fun travel(to:Point){
-        val flat=hypot(to.u-position.u,to.v-position.v)
-        val rise=(elevation(to)-elevation(position))/62f
-        val dist=sqrt(flat*flat+rise*rise)
-        distanceWalked+=dist
-        hunger=(hunger+dist*.075f).coerceAtMost(1f)
-        thirst=(thirst+dist*.10f).coerceAtMost(1f)
-        energy=(energy-dist*.035f).coerceAtLeast(0f)
+        val flat=dist(position,to);val rise=(elevation(to)-elevation(position))/62f
+        val d=sqrt(flat*flat+rise*rise)
+        distanceWalked+=d;generalHunger=(generalHunger+d*.07f).coerceAtMost(1f)
+        for(i in diet.indices)diet[i]=(diet[i]+d*.034f).coerceAtMost(1f)
+        thirst=(thirst+d*.095f).coerceAtMost(1f);energy=(energy-d*.032f).coerceAtLeast(0f)
+        if(kotlin.math.abs((to.u-position.u)-(to.v-position.v))>.001f)facingRight=to.u-position.u>to.v-position.v
         position=to
+    }
+    private fun catchFood(){
+        val offer=selected?:run{decide();return}
+        val success=when(offer.site){FoodSite.FOREST->true;FoodSite.GRASS->rng.nextFloat()<.62f;else->rng.nextFloat()<.87f}
+        offers.remove(offer);cooldown[offer.site.type.ordinal]=9f+rng.nextFloat()*9f
+        selected=null
+        if(success){carriedFood=offer.site.type;go(Intent.CARRY_FOOD,home)}
+        else begin(Intent.IDLE,.7f)
+    }
+    private fun arrive(){
+        when(intent){
+            Intent.FOOD->if(selected?.site?.type==FoodType.FISH)begin(Intent.FISH_WAIT,1.2f+rng.nextFloat()*1.5f) else begin(Intent.SEARCH,1.25f+rng.nextFloat()*1.6f)
+            Intent.CARRY_FOOD->begin(Intent.EAT,1.65f)
+            Intent.WATER->begin(Intent.DRINK,1.8f)
+            Intent.RELIC->{carried=true;relic=null;go(Intent.RETURN,home)}
+            Intent.RETURN->{
+                if(carried){if(collected<Long.MAX_VALUE)collected++;carried=false;relicIn=26f+rng.nextFloat()*24f;onCollect(collected)}
+                if(energy<.32f)begin(Intent.SLEEP,6.5f) else begin(Intent.IDLE,.8f)
+            }
+            else->begin(Intent.IDLE,1.0f+rng.nextFloat()*1.8f)
+        }
     }
     fun step(seconds:Float){
         if(!seconds.isFinite()||seconds<=0f)return
         val dt=seconds.coerceAtMost(.1f)
         elapsed+=dt
-        // A very small resting metabolism; movement is the dominant source of hunger and thirst.
-        hunger=(hunger+dt*.0015f).coerceIn(0f,1f)
-        thirst=(thirst+dt*.0020f).coerceIn(0f,1f)
-        if(intent!=Intent.SLEEP)energy=(energy-dt*.009f).coerceIn(0f,1f)
-        if(food==null){foodIn-=dt;if(foodIn<=0f)food=spawn(relic)}
-        if(relic==null&&!carried){relicIn-=dt;if(relicIn<=0f)relic=spawn(food)}
-        if(intent==Intent.EAT||intent==Intent.DRINK||intent==Intent.IDLE||intent==Intent.SLEEP){
-            moving=false;wait-=dt
-            if(intent==Intent.SLEEP)energy=(energy+dt*.13f).coerceAtMost(1f)
-            if(wait<=0f){
-                when(intent){
-                    Intent.EAT->{food=null;eaten++;hunger=(hunger-.55f).coerceAtLeast(0f);foodIn=7f+rng.nextFloat()*7f}
-                    Intent.DRINK->{drinks++;thirst=(thirst-.72f).coerceAtLeast(0f)}
-                    else->Unit
-                }
-                decide()
-            }
-            return
+        generalHunger=(generalHunger+dt*.0015f).coerceAtMost(1f)
+        for(i in diet.indices){diet[i]=(diet[i]+dt*.0006f).coerceAtMost(1f);cooldown[i]=(cooldown[i]-dt).coerceAtLeast(0f)}
+        thirst=(thirst+dt*.002f).coerceAtMost(1f)
+        if(intent!=Intent.SLEEP)energy=(energy-dt*.009f).coerceAtLeast(0f)
+        spawnIn-=dt;if(spawnIn<=0f){spawnOpportunity();spawnIn=4f+rng.nextFloat()*4f}
+        if(relic==null&&!carried){relicIn-=dt;if(relicIn<=0f)relic=pick()}
+        if(fishJump>0f){fishJump=(fishJump-dt).coerceAtLeast(0f);if(fishJump==0f)jumpedSite=null}
+        jumpIn-=dt
+        if(jumpIn<=0f){
+            offers.firstOrNull{it.site.type==FoodType.FISH}?.let{fishJump=.7f;jumpedSite=it.site}
+            jumpIn=2.3f+rng.nextFloat()*4f
         }
-        if(intent==Intent.EXPLORE&&(energy<.19f||(food!=null&&hunger>.43f)||thirst>.50f||relic!=null))decide()
-        val du=target.u-position.u;val dv=target.v-position.v
-        val dist=hypot(du,dv)
-        val climbing=elevation(target)>elevation(position)+.2f
-        val speed=(if(intent==Intent.EXPLORE).22f else .29f)*(if(climbing).78f else 1f)
-        if(dist<=speed*dt+.001f){
-            if(dist>.001f){if(kotlin.math.abs(du-dv)>.001f)facingRight=du>dv;travel(target)}else position=target
-            moving=false
-            when(intent){
-                Intent.FOOD->begin(Intent.EAT,1.5f)
-                Intent.WATER->begin(Intent.DRINK,1.8f)
-                Intent.RELIC->{carried=true;relic=null;go(Intent.RETURN,home)}
-                Intent.RETURN->{
-                    if(carried){if(collected<Long.MAX_VALUE)collected++;carried=false;relicIn=12f+rng.nextFloat()*9f;onCollect(collected)}
-                    if(energy<.32f)begin(Intent.SLEEP,6.5f) else begin(Intent.IDLE,.8f)
+        when(intent){
+            Intent.IDLE,Intent.SEARCH,Intent.FISH_WAIT,Intent.DIP,Intent.EAT,Intent.DRINK,Intent.SLEEP->{
+                moving=false;wait-=dt
+                if(intent==Intent.SLEEP)energy=(energy+dt*.13f).coerceAtMost(1f)
+                if(wait<=0f)when(intent){
+                    Intent.SEARCH,Intent.DIP->catchFood()
+                    Intent.FISH_WAIT->begin(Intent.DIP,.85f)
+                    Intent.EAT->{
+                        carriedFood?.let{meals[it.ordinal]++;diet[it.ordinal]=(diet[it.ordinal]-.60f).coerceAtLeast(0f);eaten++;generalHunger=(generalHunger-.47f).coerceAtLeast(0f)}
+                        carriedFood=null;decide()
+                    }
+                    Intent.DRINK->{drinks++;thirst=(thirst-.72f).coerceAtLeast(0f);decide()}
+                    else->decide()
                 }
-                else->begin(Intent.IDLE,1.1f+rng.nextFloat()*1.8f)
+                return
             }
+            else->Unit
+        }
+        if(intent==Intent.EXPLORE&&(energy<.18f||thirst>.50f||relic!=null||offers.any{hunger>.40f||diet[it.site.type.ordinal]>.43f}))decide()
+        if(leg>=route.size){go(intent,target);if(route.isEmpty())return}
+        val dest=route[leg];val d=dist(position,dest)
+        val climbing=elevation(dest)>elevation(position)+.2f
+        val speed=(if(intent==Intent.EXPLORE).22f else .29f)*(if(climbing).78f else 1f)
+        if(d<=speed*dt+.001f){
+            travel(dest);leg++;moving=false
+            if(leg>=route.size)arrive()
         }else{
-            moving=true
-            if(kotlin.math.abs(du-dv)>.001f)facingRight=du>dv
-            val k=speed*dt/dist
-            travel(Point(position.u+du*k,position.v+dv*k))
+            moving=true;val k=speed*dt/d
+            travel(Point(position.u+(dest.u-position.u)*k,position.v+(dest.v-position.v)*k))
         }
     }
 }

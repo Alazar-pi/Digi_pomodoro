@@ -291,3 +291,11 @@ Pruebas JVM: 43 escenarios existentes del core y 20 simulaciones deterministas d
 ### v0.4-beta.3 — Instintos y cristales
 
 El consumo de energía, hambre y sed aumenta con la distancia recorrida, además de un metabolismo basal pequeño. El Digi sube una pendiente real a una meseta con un pequeño manantial; el estanque grande desaparece. Los alimentos y cristales aparecen en posiciones variadas. Las nueve tonalidades de los cristales representan una colección base 9 (blanco a negro): nueve del mismo tono se convierten en uno del siguiente; la última categoría no se fusiona. El total se conserva en preferencias separadas del temporizador; los demás estados vitales siguen siendo temporales. Los gestos de boca, parpadeos de intervalo variable, paso y movimientos de comer y beber se calculan al dibujar utilizando la hoja de Chromium intacta. Paleta de interfaz verde apagado, negro verdoso y marfil; nuevo icono original de cristal digital. No hay permisos de superposición ni cambios al reloj.
+
+### Android 0.4-beta.4 — ecosistema del terrario
+- Relieve en las dos caras traseras: barranco, bosque y refugio; río en el desnivel delantero.
+- Tres necesidades alimentarias independientes: recolección en bosque, caza en hierbas y pesca en estanque/río. Digi puede fallar una caza o pesca; lleva el alimento al refugio.
+- Un único generador comparte el máximo de dos oportunidades alimentarias simultáneas, con reposición y espera por categoría. No quedan restos acumulados.
+- Peces saltan ocasionalmente, Digi espera y sumerge la cabeza; hierbas ocultan parte del cuerpo. Las perlas son más espaciadas; se conserva el contador y la conversión de cristales.
+- El terreno estático se rasteriza una sola vez; la simulación sigue suspendida fuera de pantalla o con movimiento reducido. Sin cambios en el Pomodoro ni en el almacenamiento de sesiones.
+- Verificación JVM: 20 semillas, 800 segundos simulados por semilla; rutas sin atravesar agua, consumo de las tres categorías, descanso, bebida y persistencia de cristales.

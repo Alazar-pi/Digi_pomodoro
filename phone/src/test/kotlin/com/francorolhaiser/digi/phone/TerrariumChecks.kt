@@ -8,14 +8,17 @@ fun main(){
         val w=TerrariumWorld(seed,8L){saved=it}
         val initial=w.position
         var slept=false;var climbed=false
-        repeat(4800){
+        repeat(16000){
             w.step(.05f)
-            check(w.position.u in 0f..1f&&w.position.v in 0f..1f)
+            check(w.isLand(w.position)){"Position outside land: seed $seed, ${w.position}"}
+            check(w.opportunities.size<=2)
+            check(w.opportunities.map{it.site.type}.distinct().size==w.opportunities.size)
             check(w.energy in 0f..1f&&w.hunger in 0f..1f&&w.thirst in 0f..1f)
             if(w.intent==TerrariumWorld.Intent.SLEEP)slept=true
             if(w.elevation(w.position)>8f)climbed=true
         }
         check(w.position!=initial&&w.distanceWalked>0)
+        check(TerrariumWorld.FoodType.entries.all{w.mealsOf(it)>0}){"Missing food type for seed $seed: ${TerrariumWorld.FoodType.entries.map{w.mealsOf(it)}}"}
         check(w.eaten>0){"No food for seed $seed"}
         check(w.drinks>0){"No water for seed $seed"}
         check(w.collected>8){"No relic for seed $seed"}
