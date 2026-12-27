@@ -244,3 +244,87 @@ la notificación, el ajuste visual y la duración de batería en el dispositivo.
 - VersionCode 11, firma beta original y protocolo v2 sin cambio.
 - 42 comprobaciones del núcleo y pruebas antiguas ejecutadas de nuevo.
   La reconexión, autonomía y apariencia física siguen pendientes en hardware.
+
+## 0.4-beta.1 — Android autónomo (celular primero)
+
+Rama `feature/v04-phone` a partir de v0.3-beta.3. La versión Wear OS no se
+promueve ni se requiere. El teléfono reutiliza la máquina de estados y las
+nueve funciones estadísticas ya verificadas. La conexión Bluetooth anterior
+queda en la rama v0.3; el nuevo APK no solicita ese permiso.
+
+- Interfaz adaptada a pantalla táctil: fondo oscuro, paleta crema/lavanda/dorado,
+  temporizador digital, registro, evaluación y ajustes. Se reutiliza el atlas
+  transparente original del Serafín (64×64, ampliación entera); no hay nuevas
+  evoluciones en esta beta.
+- Foco/pausa/reanudación/cancelación, 25/5 min editables y descanso largo opcional
+  cada 4 ciclos (15 min por defecto). Pregunta de trabajo efectivo, puntuación
+  1–10 y posibilidad de continuar; actividad principal del descanso. Los
+  bloques improductivos no reciben una puntuación inventada y permiten saltar
+  el descanso. Las propuestas adaptativas requieren confirmación.
+- Estado y borradores guardados atómicamente en archivos privados
+  (`phone-timer-v04.bin`); proyección idempotente a SQLite `digi_history.db`
+  que conserva registros anteriores. Alarma de fin de ciclo y recuperación
+  después de cierre o reinicio; pedir notificaciones y permitir alarmas exactas
+  en Ajustes para avisos puntuales en reposo. Android puede retrasar alarmas
+  inexactas o impedirlas si se fuerza la detención.
+- Histograma horario, resumen diario/semanal/mensual, diario de hallazgos con
+  evidencia estadística, exportación CSV. No se fabrican datos. Se desbloquean
+  hasta dos hallazgos nuevos al día; toque al Digi en reposo/descanso con
+  probabilidad del 50%, peso por novedad, repeticiones permitidas, texto gradual
+  y salida táctil o a los 30 s tras mostrar el texto.
+- Pulsaciones con vibración breve y tono del sistema; reacciones con tono
+  distinto. Ajustes independientes de sonido, vibración, animación, color y
+  notificaciones. Sin audio ni modelos descargados, sin LLM ni internet.
+- Candidato compilado para API 28–34 (compile SDK 35), versionCode 12, con
+  firma compatible con las betas previas. Instalación directa en teléfono.
+  Validar en hardware: legibilidad y tamaños de controles, avisos con pantalla
+  apagada, permisos, latencia, audio y vibración.
+
+### v0.4-beta.2 — Casa de Digi (Android)
+
+Se sustituye la vista decorativa del avatar del teléfono por un pequeño terrario isométrico con una casa, un estanque, vegetación estática y objetos que aparecen. El dinosaurio se muestra con el recurso original de Chromium (BSD-3-Clause; aviso y procedencia en assets y dentro del APK), presentado en un solo color con fondo transparente. El atlas anterior queda en el historial de Git y los recursos de Wear no se modifican.
+
+Motor local `TerrariumWorld`: hambre, energía, exploración, alimentación, curiosidad por objetos, colección y descanso. La simulación avanza únicamente mientras la vista está visible y las animaciones están habilitadas; no modifica el temporizador ni la base de datos. El mundo se conserva al cambiar de vista en la misma actividad, pero empieza de nuevo al cerrar/recrear el proceso/actividad. No incluye superposición encima de otras apps, LLM, voz, persistencia de la mascota ni simulación en segundo plano. El toque conserva el sistema previo de comentarios. Las reacciones se representan con movimiento sencillo, no con una simulación de articulaciones.
+
+Pruebas JVM: 43 escenarios existentes del core y 20 simulaciones deterministas de terrario (comida, colección, reposo, límites y tiempo máximo de avance). Falta prueba de instalación y experiencia visual en hardware.
+
+### v0.4-beta.3 — Instintos y cristales
+
+El consumo de energía, hambre y sed aumenta con la distancia recorrida, además de un metabolismo basal pequeño. El Digi sube una pendiente real a una meseta con un pequeño manantial; el estanque grande desaparece. Los alimentos y cristales aparecen en posiciones variadas. Las nueve tonalidades de los cristales representan una colección base 9 (blanco a negro): nueve del mismo tono se convierten en uno del siguiente; la última categoría no se fusiona. El total se conserva en preferencias separadas del temporizador; los demás estados vitales siguen siendo temporales. Los gestos de boca, parpadeos de intervalo variable, paso y movimientos de comer y beber se calculan al dibujar utilizando la hoja de Chromium intacta. Paleta de interfaz verde apagado, negro verdoso y marfil; nuevo icono original de cristal digital. No hay permisos de superposición ni cambios al reloj.
+
+### Android 0.4-beta.4 — ecosistema del terrario
+- Relieve en las dos caras traseras: barranco, bosque y refugio; río en el desnivel delantero.
+- Tres necesidades alimentarias independientes: recolección en bosque, caza en hierbas y pesca en estanque/río. Digi puede fallar una caza o pesca; lleva el alimento al refugio.
+- Un único generador comparte el máximo de dos oportunidades alimentarias simultáneas, con reposición y espera por categoría. No quedan restos acumulados.
+- Peces saltan ocasionalmente, Digi espera y sumerge la cabeza; hierbas ocultan parte del cuerpo. Las perlas son más espaciadas; se conserva el contador y la conversión de cristales.
+- El terreno estático se rasteriza una sola vez; la simulación sigue suspendida fuera de pantalla o con movimiento reducido. Sin cambios en el Pomodoro ni en el almacenamiento de sesiones.
+- Verificación JVM: 20 semillas, 800 segundos simulados por semilla; rutas sin atravesar agua, consumo de las tres categorías, descanso, bebida y persistencia de cristales.
+
+### Android 0.4-beta.5 — terrario ampliado
+- Lienzo de 256 × 196 frente a 160 × 112, mayor altura adaptable en la pantalla de inicio, personaje relativamente más pequeño y más puntos de exploración.
+- Terreno enriquecido con estratos, sendero, rocas, raíces, árboles, cabaña con ventana, orillas y plantas acuáticas. Fondo y cuatro grupos de hierba se rasterizan y reutilizan; no hay texturas externas nuevas.
+- Hierbas ancladas al mundo y ordenadas por profundidad para ocultar el cuerpo. Postura articulada y gradual a partir de la imagen existente, con pies apoyados, piernas flexionadas y cabeza inclinada al esconderse, pescar o beber.
+- Viajes más largos en relación con el tamaño de Digi, conservación de las tres categorías de alimento, límite global de oportunidades y cristales. Pomodoro y datos sin cambios.
+
+### Android 0.4-beta.6 — mundo más extenso
+- Lienzo 416 × 366 y escala física del mundo 2,10 (antes 1,35); 25 destinos de exploración en lugar de 12. Mayor distancia real por trayecto, velocidad reajustada y un claro con flores y zona de cantos rodados. El ancho del personaje se limita a 28 dp en el terrario.
+- Acantilado notablemente más alto y elevación del terreno asimétrica; estanque al oeste cerca del bosque, hierbas altas al este y navegación recalculada.
+- Cámara lateral que sigue a Digi suavemente en pantallas estrechas, terrario de 70% de la altura de pantalla con desplazamiento vertical disponible, Pomodoro compacto fijo bajo la vista.
+- Dos cuadros de agacharse importados sin redibujar de la hoja original oficial de Chromium, conservando licencia y atribución. Digi baja y levanta el cuerpo de forma intermitente dentro de las hierbas, y usa la misma postura en pesca y bebida.
+- Prueba de 20 hábitats de 1200 segundos virtuales: verifica ambas posturas en hierba, ambos lugares de pesca, comida, agua, sueño, perlas, navegación y desnivel asimétrico.
+
+### Android 0.5-beta.1 — Digi flotante
+- Activación manual en Ajustes: aparece encima de otras apps mediante ventana pequeña, con permiso explícito. Servicio visible con acción de detener, no se inicia al encender el dispositivo; se oculta cuando la pantalla está bloqueada/apagada o se abre Digi.
+- Paseos, sueño en una esquina, reacción de susto y torsión al arrastrar, mimos y travesuras ocasionales. Dos toques de cariño durante una travesura, o arrastre mantenido durante 0,7 s como salida incondicional; si se ignora se aparta. Opción para desactivar bromas.
+- Registro opcional e independiente: permiso de acceso de uso, muestreo aproximado de aplicación en primer plano cada 5 s mientras el compañero está activo, pantalla encendida y desbloqueada. Totales diarios locales durante hasta 30 días, lista de hoy y borrado en Ajustes. No se usa accesibilidad, no se lee pantalla ni mensajes ni se interceptan los toques de otras apps. La pequeña preferencia de posición de travesuras se aprende exclusivamente de los mimos sobre Digi y se reinicia al parar.
+
+### Android 0.5-beta.2 — personalidad y nuevo icono
+- Icono adaptativo original: silueta moderna de dinosaurio en menta sobre verde oscuro, con icono de notificación monocromático independiente.
+- Tolerancia a caricias variable: cinco a siete mimos rápidos aproximadamente pueden saturarlo; las caricias espaciadas no acumulan la misma molestia. Protesta, corre hacia una esquina y se esconde durante 10–19 segundos. La ventana escondida es semitransparente y no intercepta toques.
+- Arranques de energía, pequeños juegos con una chispa digital y travesuras visuales propias; no se inyectan pulsaciones ni se manipula la interfaz de otras aplicaciones. El gesto de arrastre sigue teniendo prioridad sobre las bromas.
+
+### Android 0.5 beta.3 — aprendizaje y poses flotantes
+
+- Al arrastrar a Digi, aprende a evitar la región de origen: los desplazamientos repetidos aumentan su peso y la memoria decae lentamente. El mapa local de 5×5 se conserva entre ejecuciones, sin registrar toques de otras apps.
+- Mantener pulsado al personaje alterna sentado, acostado y libre. Arrastrarlo restablece el comportamiento autónomo. Dormir utiliza el sprite bajo existente y una expresión de ojos cerrados.
+- Travesuras reales experimentales, desactivadas por defecto: consentimiento en Digi y permiso de accesibilidad de Android. Solo teclas numéricas visibles de calculadoras compatibles Samsung, Google y AOSP; no operadores ni otras aplicaciones. Se exige ocho segundos sin interacción y un intervalo aleatorio de 4–7 minutos entre oportunidades; si una tecla se pulsa con éxito, Digi se ríe y huye. Sin permiso o tecla elegible no se ejecuta ninguna acción. Las travesuras visuales siguen siendo independientes.

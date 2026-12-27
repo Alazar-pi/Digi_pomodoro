@@ -1,0 +1,286 @@
+package com.francorolhaiser.digi.phone
+
+import android.app.*
+import android.content.*
+import android.graphics.*
+import android.os.*
+import android.view.*
+import android.provider.Settings
+import android.content.pm.ServiceInfo
+import kotlin.math.*
+
+/** User-started, visible foreground service with a small touchable overlay only. */
+class FloatingDigiService:Service(){
+    companion object{
+        const val STOP="com.francorolhaiser.digi.STOP_FLOATING"
+        private const val CHANNEL="digi_floating"
+        private const val ID=730
+        @Volatile var running=false;private set
+    }
+    private val handler=Handler(Looper.getMainLooper())
+    private val worker=java.util.concurrent.Executors.newSingleThreadExecutor()
+    private lateinit var wm:WindowManager
+    private lateinit var model:FloatingDigiModel
+    private var pet:PetView?=null
+    private var params:WindowManager.LayoutParams?=null
+    private var attached=false;private var lastTick=0L
+    private var lastUsage=0L;private var previousWall=0L
+    @Volatile private var latestApp:String?=null
+    @Volatile private var sampleGeneration=0
+    private var sampling=false
+    private var lastScreen=false
+    private var touchActive=false
+    private var nextRealPrank=0L
+    private var realWasEnabled=false
+    private fun prefs()=PhoneEngine.prefs(this)
+    private fun saveAvoidance(){prefs().edit().putString("floating_avoidance",model.avoidanceSnapshot().joinToString(",")).apply()}
+    private fun prankDelay()=240_000L+kotlin.random.Random.nextLong(180_001L)
+    private val density get()=resources.displayMetrics.density
+    private fun px(dp:Float)=(dp*density+.5f).toInt()
+    private val screenOn get()=getSystemService(PowerManager::class.java).isInteractive&&!getSystemService(KeyguardManager::class.java).isKeyguardLocked
+    override fun onBind(intent:Intent?)=null
+    override fun onCreate(){
+        super.onCreate();wm=getSystemService(WindowManager::class.java);model=FloatingDigiModel(initialAvoid=prefs().getString("floating_avoidance","").orEmpty().split(',').mapNotNull{it.toFloatOrNull()?.takeIf{v->v.isFinite()}}.toFloatArray())
+    }
+    override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
+        if(intent?.action==STOP){stopSelf();return START_NOT_STICKY}
+        if(running)return START_NOT_STICKY
+        val nm=getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL,"Digi flotante",NotificationManager.IMPORTANCE_LOW))
+        val open=PendingIntent.getActivity(this,730,Intent(this,PhoneActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val stop=PendingIntent.getService(this,731,Intent(this,FloatingDigiService::class.java).setAction(STOP),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val notification=Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_digi_notification)
+            .setContentTitle("Digi está contigo").setContentText("Toca para abrir. Puedes detener a Digi aquí.")
+            .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
+            .addAction(Notification.Action.Builder(null,"Detener Digi",stop).build()).build()
+        try{
+            if(Build.VERSION.SDK_INT>=34)startForeground(ID,notification,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            else startForeground(ID,notification)
+            if(!Settings.canDrawOverlays(this)){stopSelf();return START_NOT_STICKY}
+            running=true;handler.post(loop)
+        }catch(e:Exception){stopSelf()}
+        return START_NOT_STICKY
+    }
+    private fun bounds():Rect{
+        val full=if(Build.VERSION.SDK_INT>=30)wm.currentWindowMetrics.bounds else {
+            val size=Point();@Suppress("DEPRECATION") wm.defaultDisplay.getRealSize(size);Rect(0,0,size.x,size.y)
+        }
+        val margins=px(8f);val top=px(38f);val bottom=px(76f)
+        return Rect(full.left+margins,full.top+top,max(full.left+margins,full.right-margins-px(56f)),max(full.top+top,full.bottom-bottom-px(56f)))
+    }
+    private fun show(){
+        if(attached)return
+        val view=PetView(this)
+        val p=WindowManager.LayoutParams(px(56f),px(56f),WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT).apply{gravity=Gravity.TOP or Gravity.LEFT}
+        pet=view;params=p;position(false)
+        try{wm.addView(view,p);attached=true}catch(e:Exception){pet=null;params=null;stopSelf()}
+    }
+    private fun hide(){
+        if(attached)runCatching{wm.removeViewImmediate(pet)}
+        attached=false;pet=null;params=null;touchActive=false
+        model.release()
+    }
+    private fun position(update:Boolean=true){
+        val p=params?:return;val b=bounds()
+        val nx=(b.left+model.x*b.width()).roundToInt();val ny=(b.top+model.y*b.height()).roundToInt()
+        val safeFlags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        val flags=safeFlags or (if(model.hiding)WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0)
+        val alpha=if(model.hiding).64f else 1f
+        val changed=nx!=p.x||ny!=p.y||p.flags!=flags||p.alpha!=alpha
+        p.x=nx;p.y=ny;p.flags=flags;p.alpha=alpha
+        if(changed&&update&&attached)runCatching{wm.updateViewLayout(pet,p)}
+    }
+    private fun sample(now:Long,on:Boolean){
+        if(!on||!DigiUsage.optedIn(this)){
+            if(lastUsage!=0L||latestApp!=null){sampleGeneration++;latestApp=null;lastUsage=0L;previousWall=0L}
+            return
+        }
+        if(sampling||now-lastUsage<5000L&&lastUsage!=0L)return
+        val start=lastUsage;lastUsage=now
+        val wall=System.currentTimeMillis();val from=if(previousWall==0L)wall-6*60*60*1000L else previousWall
+        previousWall=wall
+        val prev=latestApp;val gen=sampleGeneration
+        sampling=true
+        worker.execute{
+            val app=DigiUsage.latest(this,from.coerceAtMost(wall),wall,prev)
+            // Count only intervals with the same known foreground app on both ends.
+            if(gen==sampleGeneration&&screenOn&&DigiUsage.optedIn(this)&&app!=null&&app==prev&&start>0L)
+                DigiUsage.add(this,app,(now-start).coerceAtMost(6500L))
+            handler.post{
+                sampling=false
+                if(gen==sampleGeneration){
+                    if(app!=prev&&!DigiUsage.excluded(this,app))model.noticeApp()
+                    latestApp=app
+                }
+            }
+        }
+    }
+    private val loop=object:Runnable{
+        override fun run(){
+            if(!running)return
+            if(!Settings.canDrawOverlays(this@FloatingDigiService)){stopSelf();return}
+            val now=SystemClock.elapsedRealtime()
+            val screen=screenOn
+            sample(now,screen);lastScreen=screen
+            val own=PhoneEngine.visible
+            val sensitive=latestApp?.let{it=="com.android.settings"||it=="com.android.systemui"||it.contains("permissioncontroller")||it.contains("packageinstaller")}==true
+            val shouldShow=screen&&!own&&!sensitive
+            val dt=if(lastTick==0L)0f else ((now-lastTick)/1000f).coerceIn(0f,.15f);lastTick=now
+            if(shouldShow){
+                show()
+                val pranks=prefs().getBoolean("floating_pranks",true)
+                val realEnabled=pranks&&prefs().getBoolean("floating_real_pranks",false)&&DigiClickService.connected()
+                if(realEnabled&&!realWasEnabled)nextRealPrank=now+prankDelay()
+                realWasEnabled=realEnabled
+                if(!touchActive){
+                    model.step(dt,pranks)
+                    if(realEnabled&&model.canRealPrank&&now>=nextRealPrank){
+                        val success=runCatching{DigiClickService.tryDigit(this@FloatingDigiService)}.getOrDefault(false)
+                        if(success)model.realPrankSucceeded()
+                        nextRealPrank=now+if(success)prankDelay() else 12_000L
+                    }
+                }
+                position();pet?.invalidate()
+            }else hide()
+            handler.postDelayed(this,if(shouldShow)80L else 500L)
+        }
+    }
+    override fun onDestroy(){
+        running=false;sampleGeneration++;handler.removeCallbacksAndMessages(null)
+        saveAvoidance();hide();worker.shutdownNow();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy()
+    }
+    private inner class PetView(context:Context):View(context){
+        private val paint=Paint().apply{isAntiAlias=false;isFilterBitmap=false;isDither=false}
+        private fun mask(name:String)=assets.open(name).use{input->
+            val b=BitmapFactory.decodeStream(input);val pixels=IntArray(b.width*b.height)
+            b.getPixels(pixels,0,b.width,0,0,b.width,b.height)
+            for(i in pixels.indices){val p=pixels[i];pixels[i]=if(Color.alpha(p)>0&&Color.red(p)<160)Color.WHITE else Color.TRANSPARENT}
+            Bitmap.createBitmap(pixels,b.width,b.height,Bitmap.Config.ARGB_8888).also{b.recycle()}
+        }
+        private val sheet=mask("digi/chromium-trex.png")
+        private val duck=mask("digi/chromium-trex-duck.png")
+        private var poseNoticeUntil=0L
+        private var downX=0f;private var downY=0f;private var initialX=0f;private var initialY=0f
+        private var downAt=0L;private var moved=false;private var dragging=false
+        init{contentDescription="Digi flotante. Toca para mimarlo, arrastra para moverlo o mantén pulsado para sentarlo, acostarlo o dejarlo libre.";isClickable=true}
+        override fun onTouchEvent(e:MotionEvent):Boolean{
+            when(e.actionMasked){
+                MotionEvent.ACTION_DOWN->{touchActive=true;downX=e.rawX;downY=e.rawY;initialX=model.x;initialY=model.y;downAt=SystemClock.elapsedRealtime();moved=false;dragging=false;return true}
+                MotionEvent.ACTION_MOVE->{
+                    val dx=e.rawX-downX;val dy=e.rawY-downY
+                    if(hypot(dx,dy)>px(6f))moved=true
+                    if(moved&&!dragging)dragging=model.grab((SystemClock.elapsedRealtime()-downAt)/1000f)
+                    if(dragging){val b=bounds();model.moveTo(initialX+dx/b.width().coerceAtLeast(1),initialY+dy/b.height().coerceAtLeast(1));position();invalidate()}
+                    return true
+                }
+                MotionEvent.ACTION_UP->{
+                    if(dragging){model.recordDisplacement(initialX,initialY);saveAvoidance();model.release()}
+                    else if(!moved){performClick()
+                        if(SystemClock.elapsedRealtime()-downAt>=650L){model.cycleManualPose();poseNoticeUntil=SystemClock.elapsedRealtime()+1700L}
+                        else model.pat()
+                    }
+                    touchActive=false;invalidate();return true
+                }
+                MotionEvent.ACTION_CANCEL->{touchActive=false;model.release();return true}
+            }
+            return true
+        }
+        override fun performClick():Boolean{super.performClick();return true}
+        private fun r(c:Canvas,x:Float,y:Float,w:Float,h:Float,color:Int){paint.color=color;c.drawRect(x,y,x+w,y+h,paint)}
+        override fun onDraw(c:Canvas){
+            c.save();c.scale(width/68f,height/66f)
+            val time=SystemClock.elapsedRealtime()/1000.0
+            val animate=PhoneEngine.prefs(context).getBoolean("animation",true)
+            val mood=model.mood
+            val sleep=mood==FloatingDigiModel.Mood.SLEEP
+            val lying=sleep||mood==FloatingDigiModel.Mood.LIE||model.manualPose==FloatingDigiModel.Pose.LIE
+            val seated=mood==FloatingDigiModel.Mood.SIT||model.manualPose==FloatingDigiModel.Pose.SIT
+            val laugh=mood==FloatingDigiModel.Mood.LAUGH
+            val drag=mood==FloatingDigiModel.Mood.DRAG
+            val joy=mood==FloatingDigiModel.Mood.JOY
+            val curious=mood==FloatingDigiModel.Mood.CURIOUS
+            val annoyed=mood==FloatingDigiModel.Mood.ANNOYED
+            val hidden=model.hiding
+            val running=model.fleeing
+            val play=mood==FloatingDigiModel.Mood.PLAY
+            val trick=mood==FloatingDigiModel.Mood.MISCHIEF
+            val frame=if(!animate)0 else if(drag||curious||annoyed||laugh)4 else if(sleep||hidden)1 else if(model.walking)2+((time*(if(running)14 else 8)).toInt() and 1) else if((time.toInt()%7)==0)1 else 0
+            val bob=if(animate&&(joy||drag||play||running||laugh))abs(sin(time*(if(drag)19 else if(running)13 else 8))).toFloat()*(if(play)6f else 4f) else 0f
+            c.save();c.translate(if(hidden)if(model.x<.5f)18f else 50f else 34f,if(hidden)53f else 46f-bob)
+            if(hidden)c.scale(.68f,.68f)
+            if(!model.facingRight)c.scale(-1f,1f)
+            if(sleep&&animate)c.scale(1f,.99f+sin(time*2).toFloat()*.015f)
+            if(drag&&animate)c.rotate(sin(time*17).toFloat()*13f,0f,-10f)
+            if(annoyed&&animate)c.rotate(sin(time*24).toFloat()*5f,0f,-10f)
+            if(trick&&animate)c.rotate(sin(time*6).toFloat()*5f,0f,-10f)
+            val src=Rect(frame*88,0,(frame+1)*88,94)
+            val dst=RectF(-17f,-36.3f,17f,0f)
+            fun drawPose(){
+                when{
+                    lying||hidden->c.drawBitmap(duck,Rect(0,0,118,94),RectF(-22.8f,-36.3f,22.8f,0f),paint)
+                    seated->{
+                        c.drawBitmap(sheet,Rect(frame*88,0,(frame+1)*88,76),RectF(-17f,-31f,17f,-2f),paint)
+                        c.drawBitmap(sheet,Rect(frame*88,76,(frame+1)*88,94),RectF(-17f,-4f,17f,0f),paint)
+                    }
+                    else->c.drawBitmap(sheet,src,dst,paint)
+                }
+            }
+            paint.color=Color.WHITE;paint.colorFilter=PorterDuffColorFilter(0xff17241d.toInt(),PorterDuff.Mode.SRC_IN)
+            for((dx,dy) in listOf(-1.3f to 0f,1.3f to 0f,0f to -1.3f,0f to 1.3f)){c.save();c.translate(dx,dy);drawPose();c.restore()}
+            paint.colorFilter=PorterDuffColorFilter(0xfff5f0df.toInt(),PorterDuff.Mode.SRC_IN);drawPose();paint.colorFilter=null
+            if(sleep){r(c,6.6f,-20f,4.8f,3.4f,0xfff5f0df.toInt());r(c,7.1f,-18.5f,3.6f,1.2f,0xff17241d.toInt())}
+            c.restore()
+            val ink=0xffe7efbc.toInt()
+            when{
+                hidden->{
+                    // A small shaded nook at the screen edge. Non-touchable while hiding.
+                    val x=if(model.x<.5f)3f else 49f
+                    r(c,x,46f,16f,6f,0xff26352f.toInt())
+                    r(c,x+1,43f,12f,4f,0xff40574a.toInt())
+                    r(c,x+3,42f,8f,1f,0xff829b73.toInt())
+                }
+                laugh->{
+                    paint.typeface=Typeface.MONOSPACE;paint.textSize=11f;paint.color=0xff17241d.toInt()
+                    c.drawRect(18f,1f,50f,15f,paint);paint.color=ink;c.drawText("jiji",21f,12f,paint)
+                }
+                annoyed->{
+                    val red=0xfff1a087.toInt()
+                    r(c,43f,7f,2f,6f,red);r(c,38f,8f,3f,2f,red)
+                    r(c,46f,8f,4f,2f,red);r(c,43f,15f,2f,2f,red)
+                }
+                running->{
+                    val side=if(model.facingRight)12f else 49f
+                    for(i in 0..2)r(c,side+(if(model.facingRight)-i*3f else i*3f),44f+i,3f,1f,0xffc4d1bd.toInt())
+                }
+                play->{
+                    // Self-contained pixel firefly; no injected taps or UI manipulation.
+                    val sx=34f+cos(time*3).toFloat()*19f
+                    val sy=14f+sin(time*4).toFloat()*6f
+                    r(c,sx-1,sy,3f,1f,ink);r(c,sx,sy-1,1f,3f,ink)
+                    if(animate)r(c,sx-3,sy+3,1f,1f,0xff96ab87.toInt())
+                }
+                sleep->{r(c,44f,17f,6f,1f,ink);r(c,47f,17f,1f,5f,ink);r(c,44f,22f,6f,1f,ink)}
+                model.wantsPats||joy->{
+                    if(trick){
+                        val sx=if(model.facingRight)51f else 12f
+                        val sy=38f+(if(animate)sin(time*7).toFloat()*2f else 0f)
+                        r(c,sx,sy,5f,1f,ink);r(c,sx+2,sy-2,1f,5f,ink)
+                    }
+                    val hearts=if(model.patsLeft>0)model.patsLeft else 1
+                    for(i in 0 until hearts){val x=26f+i*10;val y=7f-(if(animate&&joy)sin(time*5).toFloat()*2 else 0f)
+                        r(c,x,y,3f,3f,0xfff3a4ae.toInt());r(c,x+4,y,3f,3f,0xfff3a4ae.toInt());r(c,x+1,y+2,5f,3f,0xfff3a4ae.toInt());r(c,x+3,y+5,1f,1f,0xfff3a4ae.toInt())}
+                }
+                drag||curious->{r(c,48f,7f,2f,6f,ink);r(c,48f,15f,2f,2f,ink)}
+            }
+            if(SystemClock.elapsedRealtime()<poseNoticeUntil){
+                val label=when(model.manualPose){FloatingDigiModel.Pose.SIT->"sentado";FloatingDigiModel.Pose.LIE->"acostado";else->"libre"}
+                paint.typeface=Typeface.MONOSPACE;paint.textSize=8f;paint.color=0xff17241d.toInt()
+                val w=paint.measureText(label)+6f;c.drawRect(34f-w/2,53f,34f+w/2,65f,paint)
+                paint.color=ink;c.drawText(label,34f-(w-6f)/2,62f,paint)
+            }
+            c.restore()
+        }
+    }
+}

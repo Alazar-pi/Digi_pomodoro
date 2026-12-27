@@ -25,6 +25,24 @@ fun main() {
         check(Settings(10, 1).duration(Phase.REST) == MINUTE)
         check(apply(State(), Action.Configure(Settings(90, 30))).settings.focusMinutes == 90)
     }
+    test("phone-only long rest preserves normal settings and persists origin") {
+        val phone=State(origin=Origin.PHONE,pet=Pet(PetForm.SERAPH,at.wallMs))
+        val running=apply(phone,Action.Start)
+        val complete=apply(running,Action.Refresh,time(25))
+        val evaluated=apply(complete,Action.Evaluate(Evaluation(Worked.YES,8,true)),time(25))
+        val rest=apply(evaluated,Action.StartRest(15),time(25))
+        check(rest.active!!.plannedMs==15*MINUTE && rest.settings.restMinutes==5)
+        check(rest.active!!.origin==Origin.PHONE)
+        val restore=SnapshotCodec.decode(SnapshotCodec.encode(rest))
+        check(restore==rest)
+        val finished=apply(restore,Action.Refresh,time(40))
+        val answered=apply(finished,Action.RestActivity(Activity.WALK),time(40))
+        val next=apply(answered,Action.Start,time(40))
+        check(next.records.all{it.origin==Origin.PHONE})
+        check(next.records.last().nextFocus==next.active!!.id && next.settings.restMinutes==5)
+        check(next.pet.form==PetForm.SERAPH)
+        check(apply(phone,Action.StartRest(15))==phone)
+    }
     test("pause and resume exclude inactive minutes") {
         val running = started()
         val paused = apply(running, Action.Pause, time(7))

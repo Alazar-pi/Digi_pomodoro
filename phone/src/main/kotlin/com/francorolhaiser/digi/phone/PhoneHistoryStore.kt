@@ -9,8 +9,7 @@ import java.io.IOException
 import java.time.LocalDate
 import org.json.JSONObject
 
-/** Durable history only: the phone never receives a timer snapshot.
- * Acknowledgements must be returned to the transport only after this transaction succeeds. */
+/** Durable history and evidence diary. The phone timer commits its own snapshot first; history is an idempotent projection. */
 internal class PhoneHistoryStore(context: Context):SQLiteOpenHelper(context,"digi_history.db",null,3) {
     override fun onCreate(db:SQLiteDatabase) {
         db.execSQL("CREATE TABLE records (id TEXT PRIMARY KEY, origin TEXT NOT NULL, revision INTEGER NOT NULL, date TEXT NOT NULL, data BLOB NOT NULL)")
@@ -53,6 +52,8 @@ internal class PhoneHistoryStore(context: Context):SQLiteOpenHelper(context,"dig
         if(analyzedDate==today && analyzedRecords==records)return analyzedPool
         val findings=Insights.calculate(records,today)
         val existing=diary().associateBy{it.finding.key}
+        val accepted=mutableSetOf<String>()
+        var newToday=existing.values.count{it.finding.unlocked==today.toString()}
         db.beginTransaction()
         try{
             db.execSQL("UPDATE findings SET active=0")
@@ -63,6 +64,8 @@ internal class PhoneHistoryStore(context: Context):SQLiteOpenHelper(context,"dig
                 val expiry=f.validThrough?:today.plusDays(1).toString()
                 if(old!=null && LocalDate.parse(old.finding.unlocked)>today)continue
                 if(old==null){
+                    if(newToday>=2)continue
+                    newToday++
                     val v=ContentValues().apply{
                         put("id",f.key);put("fn",f.function);put("text",f.text);put("unlocked",today.toString())
                         put("validThrough",expiry);put("evidence",evidenceJson(f.evidence));put("latestText",f.text);put("latestEvidence",evidenceJson(f.evidence));put("active",1)
@@ -73,11 +76,12 @@ internal class PhoneHistoryStore(context: Context):SQLiteOpenHelper(context,"dig
                     // The active pool is reconstructed from current evidence below.
                     db.execSQL("UPDATE findings SET active=1,validThrough=?,latestText=?,latestEvidence=? WHERE id=?",arrayOf(expiry,f.text,evidenceJson(f.evidence),f.key))
                 }
+                accepted.add(f.key)
             }
             db.setTransactionSuccessful()
         }finally{db.endTransaction()}
         // The historical text remains unchanged in the diary, while speech uses current validated wording.
-        val pool=findings.mapNotNull{f->
+        val pool=findings.filter{it.key in accepted}.mapNotNull{f->
             val unlocked=existing[f.key]?.finding?.unlocked?:today.toString()
             if(LocalDate.parse(unlocked)>today)null else SpokenFinding(f.key,f.text,unlocked,
                 f.validThrough?:today.plusDays(1).toString())
