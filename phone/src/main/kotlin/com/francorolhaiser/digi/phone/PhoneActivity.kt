@@ -428,6 +428,56 @@ class PhoneActivity:Activity(){
             if(n==null||n !in min..max){input.error="Entre $min y $max minutos";return@setOnClickListener};dlg.dismiss();onApply(n)
         }};dlg.show()
     }
+    private fun floatingToggle(){
+        if(FloatingDigiService.running){
+            stopService(Intent(this,FloatingDigiService::class.java))
+            handler.postDelayed({if(foreground&&page==2)render()},350)
+            return
+        }
+        if(!AndroidSettings.canDrawOverlays(this)){
+            AlertDialog.Builder(this).setTitle("Digi sobre otras aplicaciones")
+                .setMessage("Permite que Digi aparezca en una pequeña ventana flotante. No podrá leer el texto ni los toques de otras aplicaciones. Después de conceder el permiso, vuelve aquí y pulsa Activar.")
+                .setNegativeButton("Ahora no",null).setPositiveButton("Abrir permisos"){_,_->
+                    runCatching{startActivity(Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:$packageName")))}
+                        .onFailure{Toast.makeText(this,"Abre Ajustes > Acceso especial > Aparecer encima.",Toast.LENGTH_LONG).show()}
+                }.show()
+            return
+        }
+        runCatching{startForegroundService(Intent(this,FloatingDigiService::class.java))}
+            .onSuccess{requestNotification();handler.postDelayed({if(foreground&&page==2)render()},450)}
+            .onFailure{Toast.makeText(this,"No se pudo activar Digi flotante.",Toast.LENGTH_LONG).show()}
+    }
+    private fun usageToggle(){
+        if(prefs.getBoolean("floating_usage",false)&&DigiUsage.allowed(this)){
+            prefs.edit().putBoolean("floating_usage",false).apply();render();return
+        }
+        AlertDialog.Builder(this).setTitle("Registrar tiempo de uso")
+            .setMessage("Digi puede guardar totales aproximados de tiempo por aplicación, solo mientras esté activo y la pantalla esté desbloqueada. No lee texto, mensajes, pantalla ni toques. Los datos permanecen en el teléfono. Puedes desactivar o borrar el registro cuando quieras.")
+            .setNegativeButton("No activar",null).setPositiveButton("Activar"){_,_->
+                prefs.edit().putBoolean("floating_usage",true).apply()
+                if(!DigiUsage.allowed(this))runCatching{startActivity(Intent(AndroidSettings.ACTION_USAGE_ACCESS_SETTINGS))}
+                    .onFailure{Toast.makeText(this,"Abre Ajustes > Acceso de uso.",Toast.LENGTH_LONG).show()}
+                else render()
+            }.show()
+    }
+    private fun renderFloatingSettings(){
+        add(body,label("Digi flotante",14f,accent,true),17)
+        val f=card(top=8)
+        setting(f,"Mascota sobre otras aplicaciones",if(FloatingDigiService.running)"Detener" else "Activar  ›"){floatingToggle()}
+        add(f,label("Camina, duerme, se asusta al arrastrarlo y pide mimos. Mantén el arrastre un instante para moverlo incluso durante una travesura.",11f,muted),3)
+        toggle(f,"Travesuras","floating_pranks",true)
+        setting(f,"Tiempo de uso por aplicación",if(DigiUsage.optedIn(this))"Activo" else "Activar  ›"){usageToggle()}
+        add(f,label("Solo totales locales; no se captura lo que escribes, miras o tocas.",11f,muted),2)
+        val today=DigiUsage.today(this)
+        if(today.isNotEmpty()){
+            add(f,label("Uso registrado hoy",13f,accent,true),12)
+            today.take(8).forEach{(pkg,ms)->
+                val sec=ms/1000;val duration=if(sec>=60)"${sec/60} min" else "${sec} s"
+                flexibleLine(f,DigiUsage.label(this,pkg),duration,6)
+            }
+            setting(f,"Borrar registro de uso","Borrar"){AlertDialog.Builder(this).setTitle("¿Borrar el tiempo de uso?").setMessage("No afecta tus pomodoros ni cristales.").setNegativeButton("Cancelar",null).setPositiveButton("Borrar"){_,_->DigiUsage.clear(this);render()}.show()}
+        }
+    }
     private fun renderSettings(){
         header("Ajustes")
         val configure=state.stage==Stage.READY&&!state.canSkipRest&&state.adaptation.proposal==null
@@ -445,13 +495,14 @@ class PhoneActivity:Activity(){
             equal(colors,sw,if(i==palette.lastIndex)0 else 7,36)
         };add(a,colors,12)
         toggle(a,"Animación de Digi","animation")
+        renderFloatingSettings()
         add(body,label("Sonido y datos",14f,accent,true),17);val d=card(top=8)
         toggle(d,"Sonidos","sound");toggle(d,"Vibración","vibration");toggle(d,"Notificaciones","notifications"){if(prefs.getBoolean("notifications",true)){prefs.edit().putBoolean("asked_notifications",false).apply();requestNotification()}}
         setting(d,"Alarmas exactas",if(PhoneEngine.exact(this))"Permitidas" else "Activar  ›"){if(Build.VERSION.SDK_INT>=31&&!PhoneEngine.exact(this))runCatching{startActivity(Intent(AndroidSettings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:$packageName")))}else Toast.makeText(this,"Los avisos están habilitados.",Toast.LENGTH_SHORT).show()}
         if(!PhoneEngine.exact(this))add(d,label("Sin este permiso Android puede retrasar el aviso al apagar la pantalla.",11f,muted),2)
         setting(d,"Exportar registros","CSV  ›"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="text/csv";putExtra(Intent.EXTRA_TITLE,"Digi_historial.csv")},81)}
         setting(d,"Diario de hallazgos","›"){page=1;showingDiary=true;render()}
-        add(body,label("Digi 0.4 beta · Todo se guarda localmente",11f,muted).apply{gravity=Gravity.CENTER},20)
+        add(body,label("Digi 0.5 beta · Todo se guarda localmente",11f,muted).apply{gravity=Gravity.CENTER},20)
     }
     private fun requestNotification(){
         if(prefs.getBoolean("notifications",true)&&Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED&&!prefs.getBoolean("asked_notifications",false)){

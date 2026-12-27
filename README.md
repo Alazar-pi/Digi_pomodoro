@@ -312,3 +312,8 @@ El consumo de energía, hambre y sed aumenta con la distancia recorrida, además
 - Cámara lateral que sigue a Digi suavemente en pantallas estrechas, terrario de 70% de la altura de pantalla con desplazamiento vertical disponible, Pomodoro compacto fijo bajo la vista.
 - Dos cuadros de agacharse importados sin redibujar de la hoja original oficial de Chromium, conservando licencia y atribución. Digi baja y levanta el cuerpo de forma intermitente dentro de las hierbas, y usa la misma postura en pesca y bebida.
 - Prueba de 20 hábitats de 1200 segundos virtuales: verifica ambas posturas en hierba, ambos lugares de pesca, comida, agua, sueño, perlas, navegación y desnivel asimétrico.
+
+### Android 0.5-beta.1 — Digi flotante
+- Activación manual en Ajustes: aparece encima de otras apps mediante ventana pequeña, con permiso explícito. Servicio visible con acción de detener, no se inicia al encender el dispositivo; se oculta cuando la pantalla está bloqueada/apagada o se abre Digi.
+- Paseos, sueño en una esquina, reacción de susto y torsión al arrastrar, mimos y travesuras ocasionales. Dos toques de cariño durante una travesura, o arrastre mantenido durante 0,7 s como salida incondicional; si se ignora se aparta. Opción para desactivar bromas.
+- Registro opcional e independiente: permiso de acceso de uso, muestreo aproximado de aplicación en primer plano cada 5 s mientras el compañero está activo, pantalla encendida y desbloqueada. Totales diarios locales durante hasta 30 días, lista de hoy y borrado en Ajustes. No se usa accesibilidad, no se lee pantalla ni mensajes ni se interceptan los toques de otras apps. La pequeña preferencia de posición de travesuras se aprende exclusivamente de los mimos sobre Digi y se reinicia al parar.
