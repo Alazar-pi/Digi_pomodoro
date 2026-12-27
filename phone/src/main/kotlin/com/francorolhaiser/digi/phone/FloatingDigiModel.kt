@@ -4,8 +4,10 @@ import kotlin.math.*
 import kotlin.random.Random
 
 /** Time in seconds, position in the available (safe) overlay travel rectangle. */
-internal class FloatingDigiModel(seed:Int=Random.nextInt()){
-    enum class Mood { IDLE,WALK,SLEEP,ATTENTION,MISCHIEF,DRAG,JOY,CURIOUS,ANNOYED,RUN,HIDE,PLAY }
+internal class FloatingDigiModel(seed:Int=Random.nextInt(),initialAvoid:FloatArray=FloatArray(25)){
+    enum class Mood { IDLE,WALK,SLEEP,ATTENTION,MISCHIEF,DRAG,JOY,CURIOUS,ANNOYED,RUN,HIDE,PLAY,SIT,LIE,LAUGH }
+    enum class Pose { AUTO,SIT,LIE }
+    var manualPose=Pose.AUTO;private set
     var x=.83f; private set
     var y=.83f; private set
     var facingRight=true; private set
@@ -18,13 +20,54 @@ internal class FloatingDigiModel(seed:Int=Random.nextInt()){
     private var prankAt=85f+rng.nextFloat()*55f
     private var tx=x;private var ty=y
     private var destination=Mood.IDLE
-    private val touched=IntArray(9)
+    private val avoidance=FloatArray(25){initialAvoid.getOrElse(it){0f}.coerceIn(0f,20f)}
+    fun avoidanceSnapshot()=avoidance.copyOf()
+    fun avoidanceAt(px:Float,py:Float):Float{
+        val ix=(px.coerceIn(0f,.999f)*5).toInt()
+        val iy=(py.coerceIn(0f,.999f)*5).toInt()
+        return avoidance[iy*5+ix]
+    }
+    fun recordDisplacement(fromX:Float,fromY:Float){
+        if(hypot(x-fromX,y-fromY)<.045f)return
+        // Penalize the region the user moved Digi *away from*, never the destination.
+        for(i in avoidance.indices){
+            val cx=(i%5+.5f)/5f;val cy=(i/5+.5f)/5f
+            val influence=(1f-hypot(cx-fromX,cy-fromY)/.34f).coerceAtLeast(0f)
+            avoidance[i]=(avoidance[i]+influence*4.2f).coerceAtMost(20f)
+        }
+    }
+    fun safeDestination(px:Float,py:Float):Pair<Float,Float>{
+        val dx=px.coerceIn(.035f,.965f);val dy=py.coerceIn(.045f,.945f)
+        fun score(a:Float,b:Float):Float{
+            // Endpoint avoidance dominates. A sampled path also discourages crossing hot zones.
+            var pathRisk=0f
+            for(j in 1..5){val t=j/5f;pathRisk+=avoidanceAt(x+(a-x)*t,y+(b-y)*t)}
+            return 4.0f*hypot(a-dx,b-dy)+avoidanceAt(a,b)*2.4f+pathRisk*.11f
+        }
+        var best=dx to dy;var value=score(dx,dy)
+        for(i in avoidance.indices){
+            val a=(i%5+.5f)/5f;val b=(i/5+.5f)/5f
+            val v=score(a,b)
+            if(v<value){value=v;best=a to b}
+        }
+        return best
+    }
     private var prankExpires=0f
     private var noticedAt=-100f
     private var patLoad=0f
     private var patTolerance=4.5f+rng.nextFloat()*2.5f
     private var playAt=17f+rng.nextFloat()*18f
     private var dragWasUpset=false
+    val canRealPrank get()=manualPose==Pose.AUTO&&mood in listOf(Mood.IDLE,Mood.CURIOUS,Mood.PLAY)
+    fun realPrankSucceeded(){
+        if(canRealPrank){patsLeft=0;settle(Mood.LAUGH)}
+    }
+    fun cycleManualPose(){
+        if(upset)return
+        manualPose=when(manualPose){Pose.AUTO->Pose.SIT;Pose.SIT->Pose.LIE;Pose.LIE->Pose.AUTO}
+        patsLeft=0
+        settle(when(manualPose){Pose.SIT->Mood.SIT;Pose.LIE->Mood.LIE;Pose.AUTO->Mood.IDLE})
+    }
     val hiding get()=mood==Mood.HIDE
     val fleeing get()=mood==Mood.RUN
     val upset get()=mood==Mood.ANNOYED||mood==Mood.HIDE||mood==Mood.RUN&&destination==Mood.HIDE
@@ -36,7 +79,7 @@ internal class FloatingDigiModel(seed:Int=Random.nextInt()){
         x=next;y=ny.coerceIn(0f,1f)
     }
     private fun go(nx:Float,ny:Float,after:Mood,fast:Boolean=false){
-        tx=nx.coerceIn(.03f,.97f);ty=ny.coerceIn(.04f,.96f)
+        val safe=safeDestination(nx,ny);tx=safe.first;ty=safe.second
         destination=after;mood=if(fast)Mood.RUN else Mood.WALK;until=time+20f
     }
     private fun settle(m:Mood){
@@ -50,6 +93,7 @@ internal class FloatingDigiModel(seed:Int=Random.nextInt()){
             Mood.ANNOYED->.85f
             Mood.HIDE->10f+rng.nextFloat()*9f
             Mood.PLAY->3.4f+rng.nextFloat()*1.8f
+            Mood.LAUGH->1.4f
             else->3f+rng.nextFloat()*6f
         }
         if(m==Mood.MISCHIEF){patsLeft=2;prankExpires=time+5f}
@@ -59,6 +103,16 @@ internal class FloatingDigiModel(seed:Int=Random.nextInt()){
         val delta=dt.coerceIn(0f,.5f)
         time+=delta
         patLoad=(patLoad-delta*.65f).coerceAtLeast(0f)
+        val decay=1f-delta*.0008f
+        for(i in avoidance.indices)avoidance[i]*=decay
+        if(manualPose!=Pose.AUTO){
+            if(mood==Mood.JOY&&time>=until)settle(if(manualPose==Pose.SIT)Mood.SIT else Mood.LIE)
+            return
+        }
+        if(mood==Mood.LAUGH){
+            if(time>=until)go(if(x>.5f).04f else .96f,.20f+rng.nextFloat()*.55f,Mood.IDLE,true)
+            return
+        }
         if(!pranks&&(mood==Mood.MISCHIEF||mood==Mood.WALK&&destination==Mood.MISCHIEF)){patsLeft=0;settle(Mood.IDLE)}
         if(!allowedAttention&&(wantsPats||mood==Mood.WALK&&destination==Mood.MISCHIEF)){patsLeft=0;settle(Mood.IDLE)}
         if(mood==Mood.DRAG)return
@@ -83,11 +137,8 @@ internal class FloatingDigiModel(seed:Int=Random.nextInt()){
         if(time<until)return
         if(allowedAttention&&pranks&&time>=prankAt){
             prankAt=time+85f+rng.nextFloat()*65f
-            val best=touched.indices.maxByOrNull{touched[it]}?:4
-            // Only remember taps on Digi itself. No observation of other apps' touches.
-            val nx=if(touched[best]==0).5f else ((best%3)+.5f)/3f
-            val ny=if(touched[best]==0).48f else ((best/3)+.5f)/3f
-            go(nx.coerceIn(.15f,.85f),ny.coerceIn(.20f,.72f),Mood.MISCHIEF)
+            // Mischief prefers a reachable central area but obeys learned avoidance.
+            go(.30f+rng.nextFloat()*.40f,.28f+rng.nextFloat()*.35f,Mood.MISCHIEF)
         }else if(allowedAttention&&time>=attentionAt){
             attentionAt=time+40f+rng.nextFloat()*40f
             settle(Mood.ATTENTION)
@@ -95,23 +146,23 @@ internal class FloatingDigiModel(seed:Int=Random.nextInt()){
             playAt=time+24f+rng.nextFloat()*40f
             if(rng.nextBoolean())go(.12f+rng.nextFloat()*.76f,.18f+rng.nextFloat()*.60f,Mood.PLAY,true)
             else settle(Mood.PLAY)
-        }else if(rng.nextFloat()<.32f){
-            go(if(rng.nextBoolean()).04f else .96f,.88f,Mood.SLEEP)
+        }else if(rng.nextFloat()<.24f){
+            go(if(rng.nextBoolean()).04f else .96f,if(rng.nextBoolean()).16f else .88f,Mood.SLEEP)
+        }else if(rng.nextFloat()<.20f){
+            settle(Mood.SIT)
         }else go(.08f+rng.nextFloat()*.84f,.1f+rng.nextFloat()*.80f,Mood.IDLE)
     }
     /** Only the foreground app changed; never inspect its contents. */
     fun noticeApp(){
-        if(time-noticedAt<12f||mood !in listOf(Mood.IDLE,Mood.SLEEP))return
+        if(manualPose!=Pose.AUTO||time-noticedAt<12f||mood !in listOf(Mood.IDLE,Mood.SLEEP,Mood.SIT))return
         noticedAt=time;facingRight=x<.5f;settle(Mood.CURIOUS)
     }
     fun pat(){
         if(upset)return
         patLoad+=1f
         if(patLoad>=patTolerance){
-            patsLeft=0;settle(Mood.ANNOYED);return
+            patsLeft=0;manualPose=Pose.AUTO;settle(Mood.ANNOYED);return
         }
-        val index=(y*3).toInt().coerceIn(0,2)*3+(x*3).toInt().coerceIn(0,2)
-        touched[index]=(touched[index]+1).coerceAtMost(1000)
         if(mood==Mood.MISCHIEF&&patsLeft>0){
             patsLeft--;if(patsLeft==0)settle(Mood.JOY)
         }else{patsLeft=0;settle(Mood.JOY)}
@@ -119,7 +170,7 @@ internal class FloatingDigiModel(seed:Int=Random.nextInt()){
     /** A deliberate drag of >=700ms always overrides the joke. */
     fun grab(heldSeconds:Float):Boolean{
         if(mood==Mood.MISCHIEF&&patsLeft>0&&heldSeconds<.7f)return false
-        dragWasUpset=upset;patsLeft=0;mood=Mood.DRAG;return true
+        dragWasUpset=upset;manualPose=Pose.AUTO;patsLeft=0;mood=Mood.DRAG;return true
     }
     fun release(){if(mood==Mood.DRAG){settle(if(dragWasUpset)Mood.ANNOYED else Mood.JOY);dragWasUpset=false}}
 }

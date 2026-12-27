@@ -18,6 +18,12 @@
             android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-initiated interactive virtual pet overlay, with visible stop controls"/>
         </service>
+        <service android:name="com.francorolhaiser.digi.phone.DigiClickService"
+            android:label="Digi: travesuras de calculadora" android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/digi_calculator_access"/>
+        </service>
         <receiver android:name="com.francorolhaiser.digi.phone.PhoneTimerReceiver" android:exported="false">
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>
         </receiver>

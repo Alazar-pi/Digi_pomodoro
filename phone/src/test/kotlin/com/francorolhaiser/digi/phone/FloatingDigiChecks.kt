@@ -48,5 +48,25 @@ fun main(){
         val calm=FloatingDigiModel(seed)
         repeat(12){calm.pat();check(!calm.upset);repeat(25){calm.step(.1f,false)}}
     }
-    println("PASSED: 20 floating pet lives; bounded movement, sleep, attention, prank, drag escape, play, tolerance, retreat and recovery")
+    val learned=FloatingDigiModel(12)
+    repeat(12){
+        learned.moveTo(.85f,.83f);check(learned.grab(1f));learned.moveTo(.3f,.2f)
+        learned.recordDisplacement(.85f,.83f);learned.release()
+    }
+    check(learned.avoidanceAt(.85f,.83f)>learned.avoidanceAt(.3f,.2f))
+    val target=learned.safeDestination(.85f,.83f)
+    check(learned.avoidanceAt(target.first,target.second)<learned.avoidanceAt(.85f,.83f))
+    check(FloatingDigiModel(12,learned.avoidanceSnapshot()).avoidanceAt(.85f,.83f)==learned.avoidanceAt(.85f,.83f))
+    learned.cycleManualPose();check(learned.manualPose==FloatingDigiModel.Pose.SIT)
+    val sitX=learned.x;val sitY=learned.y
+    repeat(1000){learned.step(.1f,true)}
+    check(learned.x==sitX&&learned.y==sitY&&learned.mood==FloatingDigiModel.Mood.SIT&&!learned.canRealPrank)
+    learned.cycleManualPose();check(learned.mood==FloatingDigiModel.Mood.LIE)
+    learned.cycleManualPose();check(learned.manualPose==FloatingDigiModel.Pose.AUTO)
+    val prank=FloatingDigiModel(5);check(prank.canRealPrank);prank.realPrankSucceeded()
+    check(prank.mood==FloatingDigiModel.Mood.LAUGH)
+    repeat(16){prank.step(.1f,true)}
+    check(prank.fleeing);val before=prank.x;repeat(5){prank.step(.1f,true)}
+    check(prank.x!=before)
+    println("PASSED: 20 floating pet lives; bounded movement, sleep, attention, prank, drag escape, play, tolerance, retreat and recovery; displacement avoidance, restored learning, manual poses, laugh and flee")
 }

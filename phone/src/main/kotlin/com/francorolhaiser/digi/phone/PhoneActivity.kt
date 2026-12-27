@@ -460,12 +460,27 @@ class PhoneActivity:Activity(){
                 else render()
             }.show()
     }
+    private fun realPrankToggle(){
+        if(prefs.getBoolean("floating_real_pranks",false)){
+            prefs.edit().putBoolean("floating_real_pranks",false).apply();render();return
+        }
+        AlertDialog.Builder(this).setTitle("Travesuras reales: solo calculadora")
+            .setMessage("Digi puede pulsar una tecla numérica (0–9) en calculadoras compatibles de Samsung, Google o Android, tras al menos 8 segundos sin interacción. Espera al menos 4 minutos entre travesuras. Puede modificar el número que estabas calculando. No actúa en otras aplicaciones. Requiere un permiso de accesibilidad voluntario; puedes desactivarlo aquí o en Android.")
+            .setNegativeButton("Cancelar",null)
+            .setPositiveButton("Activar y abrir ajustes"){_,_->
+                prefs.edit().putBoolean("floating_real_pranks",true).apply();render()
+                runCatching{startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS))}
+            }.show()
+    }
     private fun renderFloatingSettings(){
         add(body,label("Digi flotante",14f,accent,true),17)
         val f=card(top=8)
         setting(f,"Mascota sobre otras aplicaciones",if(FloatingDigiService.running)"Detener" else "Activar  ›"){floatingToggle()}
-        add(f,label("Camina, juega y duerme. Unos pocos mimos lo alegran; demasiados seguidos hacen que proteste y se esconda un rato. Mantén el arrastre para moverlo durante una travesura.",11f,muted),3)
+        add(f,label("Camina, juega y duerme. Unos pocos mimos lo alegran; demasiados seguidos hacen que proteste y se esconda un rato. Mantén el arrastre para moverlo durante una travesura. Aprende a evitar lugares de los que lo apartas. Mantén pulsado sin mover para alternar sentado, acostado y libre.",11f,muted),3)
         toggle(f,"Travesuras","floating_pranks",true)
+        val realOpt=prefs.getBoolean("floating_real_pranks",false)
+        setting(f,"Travesuras reales (calculadora)",if(!realOpt)"Desactivadas  ›" else if(DigiClickService.connected())"Activas" else "Pendientes"){realPrankToggle()}
+        if(realOpt&&!DigiClickService.connected())setting(f,"Permiso de accesibilidad","Abrir  ›"){runCatching{startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS))}}
         setting(f,"Tiempo de uso por aplicación",if(DigiUsage.optedIn(this))"Activo" else "Activar  ›"){usageToggle()}
         add(f,label("Solo totales locales; no se captura lo que escribes, miras o tocas.",11f,muted),2)
         val today=DigiUsage.today(this)

@@ -322,3 +322,9 @@ El consumo de energía, hambre y sed aumenta con la distancia recorrida, además
 - Icono adaptativo original: silueta moderna de dinosaurio en menta sobre verde oscuro, con icono de notificación monocromático independiente.
 - Tolerancia a caricias variable: cinco a siete mimos rápidos aproximadamente pueden saturarlo; las caricias espaciadas no acumulan la misma molestia. Protesta, corre hacia una esquina y se esconde durante 10–19 segundos. La ventana escondida es semitransparente y no intercepta toques.
 - Arranques de energía, pequeños juegos con una chispa digital y travesuras visuales propias; no se inyectan pulsaciones ni se manipula la interfaz de otras aplicaciones. El gesto de arrastre sigue teniendo prioridad sobre las bromas.
+
+### Android 0.5 beta.3 — aprendizaje y poses flotantes
+
+- Al arrastrar a Digi, aprende a evitar la región de origen: los desplazamientos repetidos aumentan su peso y la memoria decae lentamente. El mapa local de 5×5 se conserva entre ejecuciones, sin registrar toques de otras apps.
+- Mantener pulsado al personaje alterna sentado, acostado y libre. Arrastrarlo restablece el comportamiento autónomo. Dormir utiliza el sprite bajo existente y una expresión de ojos cerrados.
+- Travesuras reales experimentales, desactivadas por defecto: consentimiento en Digi y permiso de accesibilidad de Android. Solo teclas numéricas visibles de calculadoras compatibles Samsung, Google y AOSP; no operadores ni otras aplicaciones. Se exige ocho segundos sin interacción y un intervalo aleatorio de 4–7 minutos entre oportunidades; si una tecla se pulsa con éxito, Digi se ríe y huye. Sin permiso o tecla elegible no se ejecuta ninguna acción. Las travesuras visuales siguen siendo independientes.
