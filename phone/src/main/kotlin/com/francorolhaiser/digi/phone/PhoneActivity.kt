@@ -464,7 +464,7 @@ class PhoneActivity:Activity(){
         add(body,label("Digi flotante",14f,accent,true),17)
         val f=card(top=8)
         setting(f,"Mascota sobre otras aplicaciones",if(FloatingDigiService.running)"Detener" else "Activar  ›"){floatingToggle()}
-        add(f,label("Camina, duerme, se asusta al arrastrarlo y pide mimos. Mantén el arrastre un instante para moverlo incluso durante una travesura.",11f,muted),3)
+        add(f,label("Camina, juega y duerme. Unos pocos mimos lo alegran; demasiados seguidos hacen que proteste y se esconda un rato. Mantén el arrastre para moverlo durante una travesura.",11f,muted),3)
         toggle(f,"Travesuras","floating_pranks",true)
         setting(f,"Tiempo de uso por aplicación",if(DigiUsage.optedIn(this))"Activo" else "Activar  ›"){usageToggle()}
         add(f,label("Solo totales locales; no se captura lo que escribes, miras o tocas.",11f,muted),2)

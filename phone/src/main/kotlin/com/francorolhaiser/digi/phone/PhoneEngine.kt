@@ -76,7 +76,7 @@ internal object PhoneEngine {
                 android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).build())
         })
         val open=PendingIntent.getActivity(c,62,Intent(c,PhoneActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        nm.notify(71,Notification.Builder(c,id).setSmallIcon(R.drawable.ic_app).setContentTitle(if(phase==Phase.FOCUS)"¡Concentración terminada!" else "¡Descanso terminado!")
+        nm.notify(71,Notification.Builder(c,id).setSmallIcon(R.drawable.ic_digi_notification).setContentTitle(if(phase==Phase.FOCUS)"¡Concentración terminada!" else "¡Descanso terminado!")
             .setContentText(if(phase==Phase.FOCUS)"Digi quiere saber cómo te fue." else "Cuéntale a Digi cómo descansaste.").setContentIntent(open).setAutoCancel(true).build())
     }
 }

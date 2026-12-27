@@ -44,7 +44,7 @@ class FloatingDigiService:Service(){
         nm.createNotificationChannel(NotificationChannel(CHANNEL,"Digi flotante",NotificationManager.IMPORTANCE_LOW))
         val open=PendingIntent.getActivity(this,730,Intent(this,PhoneActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val stop=PendingIntent.getService(this,731,Intent(this,FloatingDigiService::class.java).setAction(STOP),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val notification=Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_app)
+        val notification=Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_digi_notification)
             .setContentTitle("Digi está contigo").setContentText("Toca para abrir. Puedes detener a Digi aquí.")
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
             .addAction(Notification.Action.Builder(null,"Detener Digi",stop).build()).build()
@@ -80,8 +80,11 @@ class FloatingDigiService:Service(){
     private fun position(update:Boolean=true){
         val p=params?:return;val b=bounds()
         val nx=(b.left+model.x*b.width()).roundToInt();val ny=(b.top+model.y*b.height()).roundToInt()
-        val changed=nx!=p.x||ny!=p.y
-        p.x=nx;p.y=ny
+        val safeFlags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        val flags=safeFlags or (if(model.hiding)WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0)
+        val alpha=if(model.hiding).64f else 1f
+        val changed=nx!=p.x||ny!=p.y||p.flags!=flags||p.alpha!=alpha
+        p.x=nx;p.y=ny;p.flags=flags;p.alpha=alpha
         if(changed&&update&&attached)runCatching{wm.updateViewLayout(pet,p)}
     }
     private fun sample(now:Long,on:Boolean){
@@ -172,12 +175,20 @@ class FloatingDigiService:Service(){
             val drag=mood==FloatingDigiModel.Mood.DRAG
             val joy=mood==FloatingDigiModel.Mood.JOY
             val curious=mood==FloatingDigiModel.Mood.CURIOUS
-            val frame=if(!animate)0 else if(drag||curious)4 else if(sleep)1 else if(model.walking)2+((time*8).toInt() and 1) else if((time.toInt()%7)==0)1 else 0
-            val bob=if(animate&&(joy||drag))abs(sin(time*(if(drag)19 else 8))).toFloat()*4f else 0f
-            c.save();c.translate(34f,46f-bob)
+            val annoyed=mood==FloatingDigiModel.Mood.ANNOYED
+            val hidden=model.hiding
+            val running=model.fleeing
+            val play=mood==FloatingDigiModel.Mood.PLAY
+            val trick=mood==FloatingDigiModel.Mood.MISCHIEF
+            val frame=if(!animate)0 else if(drag||curious||annoyed)4 else if(sleep||hidden)1 else if(model.walking)2+((time*(if(running)14 else 8)).toInt() and 1) else if((time.toInt()%7)==0)1 else 0
+            val bob=if(animate&&(joy||drag||play||running))abs(sin(time*(if(drag)19 else if(running)13 else 8))).toFloat()*(if(play)6f else 4f) else 0f
+            c.save();c.translate(if(hidden)if(model.x<.5f)18f else 50f else 34f,if(hidden)53f else 46f-bob)
+            if(hidden)c.scale(.68f,.68f)
             if(!model.facingRight)c.scale(-1f,1f)
             if(sleep){c.scale(1.05f,.68f);if(animate)c.scale(1f,.97f+sin(time*2).toFloat()*.04f)}
             if(drag&&animate)c.rotate(sin(time*17).toFloat()*13f,0f,-10f)
+            if(annoyed&&animate)c.rotate(sin(time*24).toFloat()*5f,0f,-10f)
+            if(trick&&animate)c.rotate(sin(time*6).toFloat()*5f,0f,-10f)
             val src=Rect(frame*88,0,(frame+1)*88,94);val dst=RectF(-17f,-36.3f,17f,0f)
             // High contrast outline, so it is readable over both light and dark apps.
             paint.color=Color.WHITE;paint.colorFilter=PorterDuffColorFilter(0xff17241d.toInt(),PorterDuff.Mode.SRC_IN)
@@ -186,8 +197,36 @@ class FloatingDigiService:Service(){
             c.restore()
             val ink=0xffe7efbc.toInt()
             when{
+                hidden->{
+                    // A small shaded nook at the screen edge. Non-touchable while hiding.
+                    val x=if(model.x<.5f)3f else 49f
+                    r(c,x,46f,16f,6f,0xff26352f.toInt())
+                    r(c,x+1,43f,12f,4f,0xff40574a.toInt())
+                    r(c,x+3,42f,8f,1f,0xff829b73.toInt())
+                }
+                annoyed->{
+                    val red=0xfff1a087.toInt()
+                    r(c,43f,7f,2f,6f,red);r(c,38f,8f,3f,2f,red)
+                    r(c,46f,8f,4f,2f,red);r(c,43f,15f,2f,2f,red)
+                }
+                running->{
+                    val side=if(model.facingRight)12f else 49f
+                    for(i in 0..2)r(c,side+(if(model.facingRight)-i*3f else i*3f),44f+i,3f,1f,0xffc4d1bd.toInt())
+                }
+                play->{
+                    // Self-contained pixel firefly; no injected taps or UI manipulation.
+                    val sx=34f+cos(time*3).toFloat()*19f
+                    val sy=14f+sin(time*4).toFloat()*6f
+                    r(c,sx-1,sy,3f,1f,ink);r(c,sx,sy-1,1f,3f,ink)
+                    if(animate)r(c,sx-3,sy+3,1f,1f,0xff96ab87.toInt())
+                }
                 sleep->{r(c,44f,17f,6f,1f,ink);r(c,47f,17f,1f,5f,ink);r(c,44f,22f,6f,1f,ink)}
                 model.wantsPats||joy->{
+                    if(trick){
+                        val sx=if(model.facingRight)51f else 12f
+                        val sy=38f+(if(animate)sin(time*7).toFloat()*2f else 0f)
+                        r(c,sx,sy,5f,1f,ink);r(c,sx+2,sy-2,1f,5f,ink)
+                    }
                     val hearts=if(model.patsLeft>0)model.patsLeft else 1
                     for(i in 0 until hearts){val x=26f+i*10;val y=7f-(if(animate&&joy)sin(time*5).toFloat()*2 else 0f)
                         r(c,x,y,3f,3f,0xfff3a4ae.toInt());r(c,x+4,y,3f,3f,0xfff3a4ae.toInt());r(c,x+1,y+2,5f,3f,0xfff3a4ae.toInt());r(c,x+3,y+5,1f,1f,0xfff3a4ae.toInt())}

@@ -5,7 +5,7 @@ import kotlin.random.Random
 
 /** Time in seconds, position in the available (safe) overlay travel rectangle. */
 internal class FloatingDigiModel(seed:Int=Random.nextInt()){
-    enum class Mood { IDLE,WALK,SLEEP,ATTENTION,MISCHIEF,DRAG,JOY,CURIOUS }
+    enum class Mood { IDLE,WALK,SLEEP,ATTENTION,MISCHIEF,DRAG,JOY,CURIOUS,ANNOYED,RUN,HIDE,PLAY }
     var x=.83f; private set
     var y=.83f; private set
     var facingRight=true; private set
@@ -21,16 +21,23 @@ internal class FloatingDigiModel(seed:Int=Random.nextInt()){
     private val touched=IntArray(9)
     private var prankExpires=0f
     private var noticedAt=-100f
-    val walking get()=mood==Mood.WALK
+    private var patLoad=0f
+    private var patTolerance=4.5f+rng.nextFloat()*2.5f
+    private var playAt=17f+rng.nextFloat()*18f
+    private var dragWasUpset=false
+    val hiding get()=mood==Mood.HIDE
+    val fleeing get()=mood==Mood.RUN
+    val upset get()=mood==Mood.ANNOYED||mood==Mood.HIDE||mood==Mood.RUN&&destination==Mood.HIDE
+    val walking get()=mood==Mood.WALK||mood==Mood.RUN
     val wantsPats get()=mood==Mood.ATTENTION||mood==Mood.MISCHIEF
     fun moveTo(nx:Float,ny:Float){
         val next=nx.coerceIn(0f,1f)
         if(abs(next-x)>.005f)facingRight=next>x
         x=next;y=ny.coerceIn(0f,1f)
     }
-    private fun go(nx:Float,ny:Float,after:Mood){
+    private fun go(nx:Float,ny:Float,after:Mood,fast:Boolean=false){
         tx=nx.coerceIn(.03f,.97f);ty=ny.coerceIn(.04f,.96f)
-        destination=after;mood=Mood.WALK;until=time+20f
+        destination=after;mood=if(fast)Mood.RUN else Mood.WALK;until=time+20f
     }
     private fun settle(m:Mood){
         mood=m
@@ -40,19 +47,32 @@ internal class FloatingDigiModel(seed:Int=Random.nextInt()){
             Mood.MISCHIEF->5f
             Mood.JOY->1.6f
             Mood.CURIOUS->1.2f
+            Mood.ANNOYED->.85f
+            Mood.HIDE->10f+rng.nextFloat()*9f
+            Mood.PLAY->3.4f+rng.nextFloat()*1.8f
             else->3f+rng.nextFloat()*6f
         }
         if(m==Mood.MISCHIEF){patsLeft=2;prankExpires=time+5f}
     }
     /** A prank can never permanently obstruct the user; it expires even if ignored. */
     fun step(dt:Float,pranks:Boolean,allowedAttention:Boolean=true){
-        time+=dt.coerceIn(0f,.5f)
+        val delta=dt.coerceIn(0f,.5f)
+        time+=delta
+        patLoad=(patLoad-delta*.65f).coerceAtLeast(0f)
         if(!pranks&&(mood==Mood.MISCHIEF||mood==Mood.WALK&&destination==Mood.MISCHIEF)){patsLeft=0;settle(Mood.IDLE)}
         if(!allowedAttention&&(wantsPats||mood==Mood.WALK&&destination==Mood.MISCHIEF)){patsLeft=0;settle(Mood.IDLE)}
         if(mood==Mood.DRAG)return
-        if(mood==Mood.WALK){
+        if(mood==Mood.ANNOYED){
+            if(time>=until)go(if(x>.5f).035f else .965f,.92f,Mood.HIDE,true)
+            return
+        }
+        if(mood==Mood.HIDE){
+            if(time>=until){patLoad=0f;patTolerance=4.5f+rng.nextFloat()*2.5f;attentionAt=max(attentionAt,time+12f);settle(Mood.IDLE)}
+            return
+        }
+        if(walking){
             val dx=tx-x;val dy=ty-y;val d=hypot(dx,dy)
-            val speed=.079f*dt
+            val speed=(if(fleeing).33f else .079f)*delta
             if(d<=speed+.002f||time>=until){moveTo(tx,ty);settle(destination)}
             else moveTo(x+dx/d*speed,y+dy/d*speed)
             return
@@ -71,6 +91,10 @@ internal class FloatingDigiModel(seed:Int=Random.nextInt()){
         }else if(allowedAttention&&time>=attentionAt){
             attentionAt=time+40f+rng.nextFloat()*40f
             settle(Mood.ATTENTION)
+        }else if(time>=playAt){
+            playAt=time+24f+rng.nextFloat()*40f
+            if(rng.nextBoolean())go(.12f+rng.nextFloat()*.76f,.18f+rng.nextFloat()*.60f,Mood.PLAY,true)
+            else settle(Mood.PLAY)
         }else if(rng.nextFloat()<.32f){
             go(if(rng.nextBoolean()).04f else .96f,.88f,Mood.SLEEP)
         }else go(.08f+rng.nextFloat()*.84f,.1f+rng.nextFloat()*.80f,Mood.IDLE)
@@ -81,6 +105,11 @@ internal class FloatingDigiModel(seed:Int=Random.nextInt()){
         noticedAt=time;facingRight=x<.5f;settle(Mood.CURIOUS)
     }
     fun pat(){
+        if(upset)return
+        patLoad+=1f
+        if(patLoad>=patTolerance){
+            patsLeft=0;settle(Mood.ANNOYED);return
+        }
         val index=(y*3).toInt().coerceIn(0,2)*3+(x*3).toInt().coerceIn(0,2)
         touched[index]=(touched[index]+1).coerceAtMost(1000)
         if(mood==Mood.MISCHIEF&&patsLeft>0){
@@ -90,7 +119,7 @@ internal class FloatingDigiModel(seed:Int=Random.nextInt()){
     /** A deliberate drag of >=700ms always overrides the joke. */
     fun grab(heldSeconds:Float):Boolean{
         if(mood==Mood.MISCHIEF&&patsLeft>0&&heldSeconds<.7f)return false
-        patsLeft=0;mood=Mood.DRAG;return true
+        dragWasUpset=upset;patsLeft=0;mood=Mood.DRAG;return true
     }
-    fun release(){if(mood==Mood.DRAG)settle(Mood.JOY)}
+    fun release(){if(mood==Mood.DRAG){settle(if(dragWasUpset)Mood.ANNOYED else Mood.JOY);dragWasUpset=false}}
 }
