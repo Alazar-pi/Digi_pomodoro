@@ -11,7 +11,7 @@ import kotlin.math.*
 import com.francorolhaiser.digi.phone.agent.*
 import com.francorolhaiser.digi.phone.agent.Trace
 import com.francorolhaiser.digi.phone.body.FloatingDigiModel
-import com.francorolhaiser.digi.phone.brain.RulePolicy
+import com.francorolhaiser.digi.phone.brain.CognitiveBodyPolicy
 import com.francorolhaiser.digi.phone.brain.LocalBrain
 import com.francorolhaiser.digi.phone.memory.DigiMemory
 import com.francorolhaiser.digi.phone.perception.DigiUsage
@@ -36,6 +36,7 @@ class FloatingDigiService:Service(){
     private lateinit var wm:WindowManager
     private lateinit var model:FloatingDigiModel
     private lateinit var core:AgentCore
+    private lateinit var chat:FloatingChat
     private var pet:PetView?=null
     private var params:WindowManager.LayoutParams?=null
     private var attached=false;private var lastTick=0L
@@ -73,11 +74,12 @@ class FloatingDigiService:Service(){
     override fun onCreate(){
         super.onCreate();wm=getSystemService(WindowManager::class.java)
         DigiMemory.identity(this)
+        chat=FloatingChat(this,wm)
         model=FloatingDigiModel(initialAvoid=DigiMemory.avoidance(this))
         val stored=DigiMemory.body(this);model.moveTo(stored.x,stored.y)
         model.restorePose(runCatching{FloatingDigiModel.Pose.valueOf(stored.pose)}.getOrDefault(FloatingDigiModel.Pose.AUTO))
         val registry=bodyRegistry(model);DigiMemory.storeSkillCatalog(this,registry.descriptions().map{it.first})
-        core=AgentCore(RulePolicy(),registry,object:TraceSink{
+        core=AgentCore(CognitiveBodyPolicy({LocalBrain.instinct},{LocalBrain.store(this).text("invite").isNotBlank()}),registry,object:TraceSink{
             override fun record(trace:Trace){lastDecision=trace;DigiMemory.record(this@FloatingDigiService,trace)}
         })
         lastInteraction=SystemClock.elapsedRealtime()
@@ -119,6 +121,7 @@ class FloatingDigiService:Service(){
         try{wm.addView(view,p);attached=true}catch(e:Exception){pet=null;params=null;stopSelf()}
     }
     private fun hide(){
+        chat.close()
         if(attached)runCatching{wm.removeViewImmediate(pet)}
         attached=false;pet=null;params=null;touchActive=false
         model.release()
@@ -181,7 +184,7 @@ class FloatingDigiService:Service(){
             if(now-cognitiveCheck>=30_000L||cognitiveCheck==0L){
                 cognitiveCheck=now;val r=DeviceResources.read(this@FloatingDigiService)
                 updateWake(r)
-                LocalBrain.tick(this@FloatingDigiService,screen,r.battery,r.charging)
+                if(!chat.open)LocalBrain.tick(this@FloatingDigiService,screen,r.battery,r.charging)
                 LocalBrain.refreshDownload(this@FloatingDigiService)
                 if(!screen&&!backgroundEnabled())LocalBrain.releaseIdle()
             }
@@ -190,11 +193,14 @@ class FloatingDigiService:Service(){
             val dt=if(lastTick==0L)0f else ((now-lastTick)/1000f).coerceIn(0f,.15f);lastTick=now
             if(shouldShow){
                 show()
-                if(!touchActive){
+                chat.expire()
+                if(!touchActive&&!chat.open){
+                    val sleeping=LocalBrain.instinct=="CONSERVACION"
+                    if(model.reflectSleep(sleeping))core.finish(Outcome.CANCELLED,"Cambio de instinto")
                     val wasWalking=model.walking
-                    model.step(dt,false)
+                    if(!sleeping)model.step(dt,false,LocalBrain.instinct=="SOCIABILIDAD")
                     if(wasWalking&&!model.walking){core.finish(Outcome.SUCCESS,"Movimiento terminado");saveBody()}
-                    if(model.readyForDecision)decide(Event.READY)
+                    if(!sleeping&&model.readyForDecision)decide(Event.READY)
                 }
                 bodyState=model.mood.name
                 position();pet?.invalidate()
@@ -218,8 +224,10 @@ class FloatingDigiService:Service(){
         private val duck=mask("digi/chromium-trex-duck.png")
         private var poseNoticeUntil=0L
         private var downX=0f;private var downY=0f;private var initialX=0f;private var initialY=0f
+        private var lastTap=0L
+        private val singleTap=Runnable{if(attached&&!chat.open)decide(Event.TOUCH)}
         private var downAt=0L;private var moved=false;private var dragging=false
-        init{contentDescription="Digi flotante. Toca para mimarlo, arrastra para moverlo o mantén pulsado para sentarlo, acostarlo o dejarlo libre.";isClickable=true}
+        init{contentDescription="Digi flotante. Toca dos veces para conversar, una vez para mimarlo, arrastra para moverlo o mantén pulsado para sentarlo, acostarlo o dejarlo libre.";isClickable=true}
         override fun onTouchEvent(e:MotionEvent):Boolean{
             when(e.actionMasked){
                 MotionEvent.ACTION_DOWN->{lastInteraction=SystemClock.elapsedRealtime();touchActive=true;downX=e.rawX;downY=e.rawY;initialX=model.x;initialY=model.y;downAt=SystemClock.elapsedRealtime();moved=false;dragging=false;return true}
@@ -234,7 +242,10 @@ class FloatingDigiService:Service(){
                     if(dragging){model.recordDisplacement(initialX,initialY);saveAvoidance();model.release()}
                     else if(!moved){performClick()
                         if(SystemClock.elapsedRealtime()-downAt>=650L){decide(Event.MANUAL_POSE);saveBody();poseNoticeUntil=SystemClock.elapsedRealtime()+1700L}
-                        else decide(Event.TOUCH)
+                        else {
+                            val t=SystemClock.elapsedRealtime();if(t-lastTap in 1..350){handler.removeCallbacks(singleTap);lastTap=0;params?.let{chat.show(it.x,it.y)}}
+                            else{lastTap=t;handler.postDelayed(singleTap,350)}
+                        }
                     }
                     touchActive=false;invalidate();return true
                 }

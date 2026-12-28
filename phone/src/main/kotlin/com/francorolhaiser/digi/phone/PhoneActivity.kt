@@ -41,9 +41,11 @@ class PhoneActivity:Activity(){
     private lateinit var nameLabel:TextView
     private lateinit var diagnostics:TextView
     private lateinit var history:TextView
+    private lateinit var selfView:TextView
+    private lateinit var memoriesView:TextView
     private lateinit var usageToggle:Switch
     private lateinit var animation:Switch
-    private var tab=0
+    private var tab=3
     private lateinit var brainStatus:TextView
     private lateinit var brainDiary:TextView
     private lateinit var brainSkills:TextView
@@ -80,7 +82,7 @@ class PhoneActivity:Activity(){
     override fun onCreate(saved:Bundle?){
         super.onCreate(saved);window.statusBarColor=bg;window.navigationBarColor=bg
         DigiMemory.identity(this)
-        tab=saved?.getInt("tab")?:0;render()
+        tab=saved?.getInt("tab")?:3;render()
     }
     override fun onSaveInstanceState(out:Bundle){out.putInt("tab",tab);super.onSaveInstanceState(out)}
     override fun onResume(){super.onResume();visible=true;handler.removeCallbacks(refresh);handler.post(refresh)}
@@ -96,7 +98,7 @@ class PhoneActivity:Activity(){
         head.addText("Versión $installedVersion",12f,secondary)
         header.addView(head,LinearLayout.LayoutParams(0,-2,1f));page.addView(header)
         val nav=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
-        listOf("Digi","Chat","Cerebro","Estado").forEachIndexed{i,t->
+        listOf("Ajustes","Chat","Cerebro","Estado").forEachIndexed{i,t->
             nav.addView(button(t,tab==i){tab=i;render()},LinearLayout.LayoutParams(0,dp(48),1f).apply{rightMargin=dp(if(i==3)0 else 4)})
         }
         page.addView(nav,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10);bottomMargin=dp(14)})
@@ -110,7 +112,7 @@ class PhoneActivity:Activity(){
         val control=section(root);control.addText("Digi flotante",18f,ink,true)
         status=control.addText("",14f,secondary)
         start=control.addButton("Activar",true){toggleOverlay()}
-        control.addText("Al activarlo, Digi permanece visible también sobre su panel de observación. Puedes detenerlo aquí o en la notificación.",13f,secondary)
+        control.addText("Al activarlo, Digi permanece visible también sobre su panel de observación. Dos toques abren la viñeta; escribe o usa Micrófono. Puedes detenerlo aquí o en la notificación.",13f,secondary)
         animation=Switch(this).apply{text="Animaciones";setTextColor(ink);isChecked=DigiMemory.prefs(this@PhoneActivity).getBoolean("animation",true)
             setOnCheckedChangeListener{_,on->DigiMemory.prefs(this@PhoneActivity).edit().putBoolean("animation",on).apply()}}
         control.addView(animation)
@@ -171,7 +173,7 @@ class PhoneActivity:Activity(){
     }
     private fun chat(){
         root.addText("Conversación local",21f,ink,true)
-        root.addText("El cerebro responde en el dispositivo. Se recuerdan hasta 24 mensajes en el almacenamiento privado.",13f,secondary)
+        root.addText("El cerebro responde en el dispositivo. La conversación principal está en la viñeta (doble toque). Aquí puedes consultar y conversar si la ventana no está disponible.",13f,secondary)
         chatLog=section(root);lastChatSnapshot="";populateChat()
         val input=EditText(this).apply{hint="Mensaje";setTextColor(ink);setHintTextColor(secondary);maxLines=3;setSingleLine(false);setPadding(dp(12),dp(12),dp(12),dp(12));background=surface(card)}
         root.addView(input,LinearLayout.LayoutParams(-1,-2))
@@ -306,7 +308,15 @@ class PhoneActivity:Activity(){
     private fun diagnostic(){
         val s=section(root);s.addText("Estado del agente",18f,ink,true)
         diagnostics=s.addText("",14f,secondary)
+        s.addButton("Activar o detener Digi"){toggleOverlay()}
+        s.addText("Doble toque sobre Digi: conversación por teclado o micrófono.",13f,secondary)
         s.addButton("Actualizar ahora"){refreshStatus()}
+        val self=section(root);self.addText("Autopercepción y entorno",18f,ink,true)
+        selfView=self.addText("",13f,secondary)
+        val memories=section(root);memories.addText("Memoria autobiográfica",18f,ink,true)
+        memoriesView=memories.addText("",13f,secondary)
+        memories.addButton("Descansar y consolidar"){if(!LocalBrain.manualSleep(this,::noticeResult))Toast.makeText(this,"Cerebro ocupado",Toast.LENGTH_SHORT).show()}
+        memories.addButton("Despertar"){LocalBrain.wake(this);refreshStatus()}
         val h=section(root);h.addText("Historial local",18f,ink,true)
         history=h.addText("",13f,secondary)
         h.addButton("Limpiar historial"){AlertDialog.Builder(this).setTitle("¿Limpiar diagnóstico?")
@@ -324,6 +334,10 @@ class PhoneActivity:Activity(){
             1->populateChat()
             2->refreshBrain()
             3->{if(!::diagnostics.isInitialized)return
+                val brain=LocalBrain.store(this)
+                selfView.text=com.francorolhaiser.digi.phone.brain.CapabilityCatalog.describe(this,brain)
+                memoriesView.text="Usuario: "+brain.text("user_name").ifBlank{"Sin nombre registrado"}+"\nPendientes: "+brain.rows("memory_pending",128).size+" · Consolidados: "+brain.rows("autobiography",256).size+"\n\n"+
+                    brain.rows("autobiography",12).asReversed().joinToString("\n\n"){it.optString("kind")+" · "+it.optString("text")}.ifBlank{"Aún no hay recuerdos consolidados."}
                 val id=DigiMemory.identity(this);val r=DeviceResources.read(this);val trace=FloatingDigiService.lastDecision
                 val now=SystemClock.elapsedRealtime();val last=FloatingDigiService.lastInteraction
                 fun mb(n:Long)=n/1048576
@@ -332,6 +346,7 @@ class PhoneActivity:Activity(){
                     "Modelo local: "+(if(LocalBrain.hasModel(this)) "Disponible · ${LocalBrain.modelSize(this)/1_000_000} MB" else "No instalado"),
                     "Nacimiento del registro: ${DateFormat.getDateTimeInstance().format(Date(id.born))}",
                     "Cuerpo: ${FloatingDigiService.bodyState}",
+                    "Mente: ${LocalBrain.instinct} · ${LocalBrain.phase} · ${LocalBrain.status}",
                     "Habilidades disponibles: ${DigiMemory.skillIds(this).joinToString(", ").ifBlank{"Activa Digi para cargar el catálogo"}}",
                     "Objetivo: ${trace?.goal?:"Sin decisión"}",
                     "Acción: ${trace?.action?:"—"} · ${trace?.result?.outcome?:"—"}",

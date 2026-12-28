@@ -94,6 +94,13 @@ internal class FloatingDigiModel(seed:Int=Random.nextInt(),initialAvoid:FloatArr
         }
         if(m==Mood.MISCHIEF){patsLeft=2;prankExpires=time+5f}
     }
+    /** Physical sleep reflects the central drive, rather than firing its own timer. */
+    fun reflectSleep(sleeping:Boolean):Boolean{
+        if(manualPose!=Pose.AUTO||mood==Mood.DRAG)return false
+        if(sleeping&&mood!=Mood.SLEEP){val moving=walking;settle(Mood.SLEEP);return moving}
+        if(!sleeping&&mood==Mood.SLEEP)settle(Mood.IDLE)
+        return false
+    }
     /** A prank can never permanently obstruct the user; it expires even if ignored. */
     fun step(dt:Float,pranks:Boolean,allowedAttention:Boolean=true){
         val delta=dt.coerceIn(0f,.5f)
