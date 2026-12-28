@@ -8,6 +8,16 @@ import android.view.*
 import android.provider.Settings
 import android.content.pm.ServiceInfo
 import kotlin.math.*
+import com.francorolhaiser.digi.phone.agent.*
+import com.francorolhaiser.digi.phone.agent.Trace
+import com.francorolhaiser.digi.phone.body.FloatingDigiModel
+import com.francorolhaiser.digi.phone.brain.RulePolicy
+import com.francorolhaiser.digi.phone.brain.LocalBrain
+import com.francorolhaiser.digi.phone.memory.DigiMemory
+import com.francorolhaiser.digi.phone.perception.DigiUsage
+import com.francorolhaiser.digi.phone.perception.Environment
+import com.francorolhaiser.digi.phone.resources.DeviceResources
+import com.francorolhaiser.digi.phone.skills.bodyRegistry
 
 /** User-started, visible foreground service with a small touchable overlay only. */
 class FloatingDigiService:Service(){
@@ -16,11 +26,16 @@ class FloatingDigiService:Service(){
         private const val CHANNEL="digi_floating"
         private const val ID=730
         @Volatile var running=false;private set
+        @Volatile internal var bodyState="Detenido";private set
+        @Volatile internal var foregroundApp:String?=null;private set
+        @Volatile internal var lastInteraction:Long=0;private set
+        @Volatile internal var lastDecision:Trace?=null;private set
     }
     private val handler=Handler(Looper.getMainLooper())
     private val worker=java.util.concurrent.Executors.newSingleThreadExecutor()
     private lateinit var wm:WindowManager
     private lateinit var model:FloatingDigiModel
+    private lateinit var core:AgentCore
     private var pet:PetView?=null
     private var params:WindowManager.LayoutParams?=null
     private var attached=false;private var lastTick=0L
@@ -28,23 +43,49 @@ class FloatingDigiService:Service(){
     @Volatile private var latestApp:String?=null
     @Volatile private var sampleGeneration=0
     private var sampling=false
-    private var lastScreen=false
+    private var lastResourceAt=0L
+    private var cachedResources:com.francorolhaiser.digi.phone.resources.ResourceSnapshot?=null
     private var touchActive=false
-    private var nextRealPrank=0L
-    private var realWasEnabled=false
-    private fun prefs()=PhoneEngine.prefs(this)
-    private fun saveAvoidance(){prefs().edit().putString("floating_avoidance",model.avoidanceSnapshot().joinToString(",")).apply()}
-    private fun prankDelay()=240_000L+kotlin.random.Random.nextLong(180_001L)
+    private var cognitiveCheck=0L
+    private var backgroundWake:PowerManager.WakeLock?=null
+    private var wakeRenewAt=0L
+    private fun backgroundEnabled()=LocalBrain.store(this).flag("background",true)
+    private fun updateWake(r:com.francorolhaiser.digi.phone.resources.ResourceSnapshot){
+        val pm=getSystemService(PowerManager::class.java)
+        val allowed=backgroundEnabled()&&LocalBrain.store(this).flag("enabled")&&
+            !pm.isPowerSaveMode&&(r.charging==true||(r.battery?:0)>15)&&
+            (Build.VERSION.SDK_INT<29||pm.currentThermalStatus<PowerManager.THERMAL_STATUS_SEVERE)
+        val now=SystemClock.elapsedRealtime()
+        if(allowed){
+            val lock=backgroundWake?:pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Digi:CognitiveService").apply{setReferenceCounted(false);backgroundWake=this}
+            if(!lock.isHeld||now-wakeRenewAt>=5*60_000L){lock.acquire(10*60_000L);wakeRenewAt=now}
+        }else releaseWake()
+    }
+    private fun releaseWake(){runCatching{backgroundWake?.takeIf{it.isHeld}?.release()};wakeRenewAt=0L}
+
+    private fun prefs()=DigiMemory.prefs(this)
+    private fun saveAvoidance(){DigiMemory.saveAvoidance(this,model.avoidanceSnapshot());saveBody()}
+    private fun saveBody(){DigiMemory.saveBody(this,DigiMemory.BodyState(model.x,model.y,model.manualPose.name))}
     private val density get()=resources.displayMetrics.density
     private fun px(dp:Float)=(dp*density+.5f).toInt()
     private val screenOn get()=getSystemService(PowerManager::class.java).isInteractive&&!getSystemService(KeyguardManager::class.java).isKeyguardLocked
     override fun onBind(intent:Intent?)=null
     override fun onCreate(){
-        super.onCreate();wm=getSystemService(WindowManager::class.java);model=FloatingDigiModel(initialAvoid=prefs().getString("floating_avoidance","").orEmpty().split(',').mapNotNull{it.toFloatOrNull()?.takeIf{v->v.isFinite()}}.toFloatArray())
+        super.onCreate();wm=getSystemService(WindowManager::class.java)
+        DigiMemory.identity(this)
+        model=FloatingDigiModel(initialAvoid=DigiMemory.avoidance(this))
+        val stored=DigiMemory.body(this);model.moveTo(stored.x,stored.y)
+        model.restorePose(runCatching{FloatingDigiModel.Pose.valueOf(stored.pose)}.getOrDefault(FloatingDigiModel.Pose.AUTO))
+        val registry=bodyRegistry(model);DigiMemory.storeSkillCatalog(this,registry.descriptions().map{it.first})
+        core=AgentCore(RulePolicy(),registry,object:TraceSink{
+            override fun record(trace:Trace){lastDecision=trace;DigiMemory.record(this@FloatingDigiService,trace)}
+        })
+        lastInteraction=SystemClock.elapsedRealtime()
+        bodyState=model.mood.name
     }
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
         if(intent?.action==STOP){stopSelf();return START_NOT_STICKY}
-        if(running)return START_NOT_STICKY
+        if(running)return START_STICKY
         val nm=getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL,"Digi flotante",NotificationManager.IMPORTANCE_LOW))
         val open=PendingIntent.getActivity(this,730,Intent(this,PhoneActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -56,10 +97,10 @@ class FloatingDigiService:Service(){
         try{
             if(Build.VERSION.SDK_INT>=34)startForeground(ID,notification,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             else startForeground(ID,notification)
-            if(!Settings.canDrawOverlays(this)){stopSelf();return START_NOT_STICKY}
-            running=true;handler.post(loop)
+            if(!Settings.canDrawOverlays(this)&&!backgroundEnabled()){stopSelf();return START_NOT_STICKY}
+            running=true;LocalBrain.start();updateWake(DeviceResources.read(this));handler.post(loop)
         }catch(e:Exception){stopSelf()}
-        return START_NOT_STICKY
+        return START_STICKY
     }
     private fun bounds():Rect{
         val full=if(Build.VERSION.SDK_INT>=30)wm.currentWindowMetrics.bounds else {
@@ -92,9 +133,22 @@ class FloatingDigiService:Service(){
         p.x=nx;p.y=ny;p.flags=flags;p.alpha=alpha
         if(changed&&update&&attached)runCatching{wm.updateViewLayout(pet,p)}
     }
+    private fun decide(event:Event){
+        val now=SystemClock.elapsedRealtime()
+        if(cachedResources==null||now-lastResourceAt>=15000L){cachedResources=DeviceResources.read(this);lastResourceAt=now}
+        val resources=cachedResources
+        val app=if(DigiUsage.optedIn(this))foregroundApp else null
+        val env=Environment(System.currentTimeMillis(),screenOn,(now-lastInteraction).coerceAtLeast(0),app,
+            app?.let{key->DigiUsage.today(this).firstOrNull{it.first==key}?.second},resources?.battery,resources?.charging,
+            resources?.ramAvailable,resources?.diskAvailable)
+        core.dispatch(Observation(event,env.wallMillis,model.mood.name,model.readyForDecision,model.attentionDue,model.restDue,model.playDue,screenOn,env))
+    }
+    private var lastPermissionCheck=0L
+    private var usageAllowed=false
     private fun sample(now:Long,on:Boolean){
-        if(!on||!DigiUsage.optedIn(this)){
-            if(lastUsage!=0L||latestApp!=null){sampleGeneration++;latestApp=null;lastUsage=0L;previousWall=0L}
+        if(now-lastPermissionCheck>=1000L||lastPermissionCheck==0L){usageAllowed=DigiUsage.optedIn(this);lastPermissionCheck=now}
+        if(!on||!usageAllowed){
+            if(lastUsage!=0L||latestApp!=null){sampleGeneration++;latestApp=null;foregroundApp=null;lastUsage=0L;previousWall=0L}
             return
         }
         if(sampling||now-lastUsage<5000L&&lastUsage!=0L)return
@@ -110,9 +164,9 @@ class FloatingDigiService:Service(){
                 DigiUsage.add(this,app,(now-start).coerceAtMost(6500L))
             handler.post{
                 sampling=false
-                if(gen==sampleGeneration){
-                    if(app!=prev&&!DigiUsage.excluded(this,app))model.noticeApp()
-                    latestApp=app
+                if(gen==sampleGeneration&&DigiUsage.optedIn(this)){
+                    if(app!=prev&&!DigiUsage.excluded(this,app)&&!touchActive&&attached)decide(Event.APP_CHANGED)
+                    latestApp=app;foregroundApp=app?.takeUnless{DigiUsage.excluded(this,it)}
                 }
             }
         }
@@ -120,35 +174,36 @@ class FloatingDigiService:Service(){
     private val loop=object:Runnable{
         override fun run(){
             if(!running)return
-            if(!Settings.canDrawOverlays(this@FloatingDigiService)){stopSelf();return}
+            if(!Settings.canDrawOverlays(this@FloatingDigiService)&&!backgroundEnabled()){stopSelf();return}
             val now=SystemClock.elapsedRealtime()
             val screen=screenOn
-            sample(now,screen);lastScreen=screen
-            val own=PhoneEngine.visible
+            sample(now,screen)
+            if(now-cognitiveCheck>=30_000L||cognitiveCheck==0L){
+                cognitiveCheck=now;val r=DeviceResources.read(this@FloatingDigiService)
+                updateWake(r)
+                LocalBrain.tick(this@FloatingDigiService,screen,r.battery,r.charging)
+                LocalBrain.refreshDownload(this@FloatingDigiService)
+                if(!screen&&!backgroundEnabled())LocalBrain.releaseIdle()
+            }
             val sensitive=latestApp?.let{it=="com.android.settings"||it=="com.android.systemui"||it.contains("permissioncontroller")||it.contains("packageinstaller")}==true
-            val shouldShow=screen&&!own&&!sensitive
+            val shouldShow=screen&&!sensitive&&Settings.canDrawOverlays(this@FloatingDigiService)
             val dt=if(lastTick==0L)0f else ((now-lastTick)/1000f).coerceIn(0f,.15f);lastTick=now
             if(shouldShow){
                 show()
-                val pranks=prefs().getBoolean("floating_pranks",true)
-                val realEnabled=pranks&&prefs().getBoolean("floating_real_pranks",false)&&DigiClickService.connected()
-                if(realEnabled&&!realWasEnabled)nextRealPrank=now+prankDelay()
-                realWasEnabled=realEnabled
                 if(!touchActive){
-                    model.step(dt,pranks)
-                    if(realEnabled&&model.canRealPrank&&now>=nextRealPrank){
-                        val success=runCatching{DigiClickService.tryDigit(this@FloatingDigiService)}.getOrDefault(false)
-                        if(success)model.realPrankSucceeded()
-                        nextRealPrank=now+if(success)prankDelay() else 12_000L
-                    }
+                    val wasWalking=model.walking
+                    model.step(dt,false)
+                    if(wasWalking&&!model.walking){core.finish(Outcome.SUCCESS,"Movimiento terminado");saveBody()}
+                    if(model.readyForDecision)decide(Event.READY)
                 }
+                bodyState=model.mood.name
                 position();pet?.invalidate()
             }else hide()
-            handler.postDelayed(this,if(shouldShow)80L else 500L)
+            handler.postDelayed(this,if(shouldShow)if(model.walking||model.mood!=FloatingDigiModel.Mood.SLEEP)80L else 250L else 1000L)
         }
     }
     override fun onDestroy(){
-        running=false;sampleGeneration++;handler.removeCallbacksAndMessages(null)
+        running=false;releaseWake();LocalBrain.stop();core.pause();bodyState="Detenido";foregroundApp=null;sampleGeneration++;handler.removeCallbacksAndMessages(null)
         saveAvoidance();hide();worker.shutdownNow();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy()
     }
     private inner class PetView(context:Context):View(context){
@@ -167,19 +222,19 @@ class FloatingDigiService:Service(){
         init{contentDescription="Digi flotante. Toca para mimarlo, arrastra para moverlo o mantén pulsado para sentarlo, acostarlo o dejarlo libre.";isClickable=true}
         override fun onTouchEvent(e:MotionEvent):Boolean{
             when(e.actionMasked){
-                MotionEvent.ACTION_DOWN->{touchActive=true;downX=e.rawX;downY=e.rawY;initialX=model.x;initialY=model.y;downAt=SystemClock.elapsedRealtime();moved=false;dragging=false;return true}
+                MotionEvent.ACTION_DOWN->{lastInteraction=SystemClock.elapsedRealtime();touchActive=true;downX=e.rawX;downY=e.rawY;initialX=model.x;initialY=model.y;downAt=SystemClock.elapsedRealtime();moved=false;dragging=false;return true}
                 MotionEvent.ACTION_MOVE->{
                     val dx=e.rawX-downX;val dy=e.rawY-downY
                     if(hypot(dx,dy)>px(6f))moved=true
-                    if(moved&&!dragging)dragging=model.grab((SystemClock.elapsedRealtime()-downAt)/1000f)
+                    if(moved&&!dragging){dragging=model.grab((SystemClock.elapsedRealtime()-downAt)/1000f);if(dragging)core.finish(Outcome.CANCELLED,"Desplazamiento manual")}
                     if(dragging){val b=bounds();model.moveTo(initialX+dx/b.width().coerceAtLeast(1),initialY+dy/b.height().coerceAtLeast(1));position();invalidate()}
                     return true
                 }
                 MotionEvent.ACTION_UP->{
                     if(dragging){model.recordDisplacement(initialX,initialY);saveAvoidance();model.release()}
                     else if(!moved){performClick()
-                        if(SystemClock.elapsedRealtime()-downAt>=650L){model.cycleManualPose();poseNoticeUntil=SystemClock.elapsedRealtime()+1700L}
-                        else model.pat()
+                        if(SystemClock.elapsedRealtime()-downAt>=650L){decide(Event.MANUAL_POSE);saveBody();poseNoticeUntil=SystemClock.elapsedRealtime()+1700L}
+                        else decide(Event.TOUCH)
                     }
                     touchActive=false;invalidate();return true
                 }
@@ -192,7 +247,7 @@ class FloatingDigiService:Service(){
         override fun onDraw(c:Canvas){
             c.save();c.scale(width/68f,height/66f)
             val time=SystemClock.elapsedRealtime()/1000.0
-            val animate=PhoneEngine.prefs(context).getBoolean("animation",true)
+            val animate=DigiMemory.prefs(context).getBoolean("animation",true)
             val mood=model.mood
             val sleep=mood==FloatingDigiModel.Mood.SLEEP
             val lying=sleep||mood==FloatingDigiModel.Mood.LIE||model.manualPose==FloatingDigiModel.Pose.LIE

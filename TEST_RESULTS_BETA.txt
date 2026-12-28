@@ -1,0 +1,12 @@
+base logits: [-4.2143703, -0.82438433, -2.3405707, -5.302752, -3.7845418, -6.2196946, -5.629191]
+Discovered orden_limpio:trim,lower,nonempty,sort,distinct · 16 cases
+Discovered orden_inverso:sort,reverse,distinct · 16 cases
+Discovered limpiar_preservando:trim,nonempty,distinct · 16 cases
+weights changed=1180/1180; holdout loss 2.515312 -> 0.096059784; functional 0 -> 6/6; accepted=true
+Incremental sleep 1: loss 1.9057271 -> 0.014678374; functional 0 -> 2/2; accepted=true
+Incremental sleep 2: loss 1.4129206 -> 0.019033121; functional 2 -> 4/4; accepted=true
+Incremental sleep 3: loss 1.0421507 -> 0.049949784; functional 4 -> 6/6; accepted=true
+WEIGHT TRAINING CHECKS PASSED
+
+CognitionChecks: 18 assertions passed
+APK: firma v3 verificada, zipalign 16 KiB correcto, paquete y versionCode verificados. Sin dispositivo físico.

@@ -15,3 +15,7 @@ keystore.properties
 signing.properties
 *.apk
 *.aab
+
+# Binary learning assets are restored from public sources and checked by hash.
+phone/src/main/assets/learning/*.bin
+phone/src/main/assets/learning/*.part

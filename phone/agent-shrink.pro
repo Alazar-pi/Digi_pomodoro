@@ -1,0 +1,6 @@
+-dontobfuscate
+-dontoptimize
+-keepattributes SourceFile,LineNumberTable
+-keep class com.francorolhaiser.digi.phone.PhoneActivity { *; }
+-keep class com.francorolhaiser.digi.phone.FloatingDigiService { *; }
+-dontwarn org.jetbrains.annotations.**

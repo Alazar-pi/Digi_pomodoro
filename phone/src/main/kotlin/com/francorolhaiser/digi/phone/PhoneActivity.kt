@@ -5,547 +5,346 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
-import android.graphics.*
+import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.*
-import android.provider.Settings as AndroidSettings
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.widget.*
-import com.francorolhaiser.digi.core.*
-import com.francorolhaiser.digi.core.Activity as RestActivity
-import java.time.*
-import java.time.format.DateTimeFormatter
-import java.util.Locale
-import java.util.concurrent.Executors
-import kotlin.math.ceil
+import com.francorolhaiser.digi.phone.communication.*
+import com.francorolhaiser.digi.phone.communication.Message
+import com.francorolhaiser.digi.phone.brain.LocalBrain
+import com.francorolhaiser.digi.phone.brain.AndroidLearning
+import com.francorolhaiser.digi.phone.brain.RecipeLab
+import com.francorolhaiser.digi.phone.memory.DigiMemory
+import com.francorolhaiser.digi.phone.perception.DigiUsage
+import com.francorolhaiser.digi.phone.resources.DeviceResources
+import java.text.DateFormat
+import java.util.Date
 
-/** Native, phone-first interface. All scores and findings come from durable local records. */
+/** Configuration and inspection only; the phone itself is Digi's habitat. */
 class PhoneActivity:Activity(){
-    private val bg=0xff0c1514.toInt();private val panel=0xff162321.toInt()
-    private val border=0xff30443f.toInt();private val ivory=0xfff4efdf.toInt();private val muted=0xffa4b6ac.toInt()
-    private val palette=intArrayOf(0xffb4d3ab.toInt(),0xffb7b8d5.toInt(),0xffe5dfbe.toInt(),0xff91c2c3.toInt(),0xffd2b98b.toInt(),0xffdca7a0.toInt())
-    private val prefs get()=PhoneEngine.prefs(this)
-    private val accent get()=palette[prefs.getInt("accent",0).coerceIn(palette.indices)]
-    private val reduced get()=!prefs.getBoolean("animation",true)
-    private lateinit var state:State
-    private lateinit var feedback:PhoneFeedback
-    private lateinit var body:LinearLayout
-    private var page=0;private var period=0
-    private var showingDiary=false
-    private var foreground=false;private var destroyed=false
+    companion object { @Volatile internal var visible=false }
+    private val bg=0xff101416.toInt()
+    private val card=0xff1b2224.toInt()
+    private val ink=0xfff1f5f1.toInt()
+    private val secondary=0xffa9bbb4.toInt()
+    private val accent=0xffc4e8b7.toInt()
+    private val dark=0xff16251b.toInt()
+    private lateinit var root:LinearLayout
+    private lateinit var status:TextView
+    private lateinit var start:Button
+    private lateinit var usageStatus:TextView
+    private lateinit var nameLabel:TextView
+    private lateinit var diagnostics:TextView
+    private lateinit var history:TextView
+    private lateinit var usageToggle:Switch
+    private lateinit var animation:Switch
+    private var tab=0
+    private lateinit var brainStatus:TextView
+    private lateinit var brainDiary:TextView
+    private lateinit var brainSkills:TextView
+    private lateinit var brainInvite:TextView
+    private lateinit var brainWeb:TextView
+    private lateinit var brainLearning:TextView
+    private lateinit var chatLog:LinearLayout
+    private var lastChatSnapshot=""
     private val handler=Handler(Looper.getMainLooper())
-    private val worker=Executors.newSingleThreadExecutor()
-    private var records:List<Record> = emptyList()
-    private var pool:List<SpokenFinding> = emptyList()
-    private var diary:List<PhoneHistoryStore.DiaryEntry> = emptyList()
-    private var dataReady=false;private var dataError=false
-    private var refreshing=false;private var refreshAgain=false;private var analyzedDate:LocalDate?=null
-    private val habitat by lazy { TerrariumWorld(startingCollected=prefs.getLong("terrarium_crystals",0L),onCollect={prefs.edit().putLong("terrarium_crystals",it).apply()}) }
-    private var timer:TextView?=null;private var progress:ProgressBar?=null;private var sprite:PhoneSprite?=null
-    private var message:TextView?=null;private var summary:TextView?=null
-    private var reaction:SpriteAnimation?=null;private var reactionUntil=0L
-    private var comment:String?=null;private var commentStart=0L;private var commentFinished=0L
-    private var lastApiReminder=false
-    private var scroll:ScrollView?=null
-    private var homeDock:LinearLayout?=null
-    private val ticker=object:Runnable{
-        override fun run(){
-            if(!foreground||destroyed)return
-            try{
-                val before=state
-                state=PhoneEngine.dispatch(this@PhoneActivity,Action.Refresh)
-                if(before.stage!=state.stage){stageChanged(before);render()}
-                else if(before.revision!=state.revision&&before.records!=state.records)refreshData()
-                updateDynamic()
-                if(analyzedDate!=LocalDate.now())refreshData()
-            }catch(e:Exception){showError()}
-            if(foreground)handler.postDelayed(this,if(comment!=null&&commentFinished==0L)70 else 500)
-        }
+    private val refresh=object:Runnable{
+        override fun run(){if(!visible)return;refreshStatus();handler.postDelayed(this,2000)}
     }
-    override fun onCreate(savedInstanceState:Bundle?){
-        super.onCreate(savedInstanceState)
-        window.statusBarColor=bg;window.navigationBarColor=bg
-        window.decorView.systemUiVisibility=0
-        feedback=PhoneFeedback(this)
-        try{state=PhoneEngine.dispatch(this,Action.Refresh,reschedule=true)}catch(e:Exception){showError();return}
-        page=savedInstanceState?.getInt("page",0)?:0
-        if(evaluating())page=0
-        render();refreshData()
+    private fun dp(n:Int)=(resources.displayMetrics.density*n+.5f).toInt()
+    private fun surface(color:Int,radius:Int=14,stroke:Int?=null)=GradientDrawable().apply{
+        setColor(color);cornerRadius=dp(radius).toFloat();if(stroke!=null)setStroke(dp(1),stroke)
     }
-    override fun onResume(){
-        super.onResume();foreground=true;PhoneEngine.visible=true
-        if(!::state.isInitialized)return
-        try{val before=state;state=PhoneEngine.dispatch(this,Action.Refresh,reschedule=true);if(before.stage!=state.stage)stageChanged(before);render();refreshData()}
-        catch(e:Exception){showError()}
-        handler.removeCallbacks(ticker);handler.post(ticker)
-    }
-    override fun onPause(){foreground=false;PhoneEngine.visible=false;handler.removeCallbacks(ticker);super.onPause()}
-    override fun onDestroy(){destroyed=true;handler.removeCallbacksAndMessages(null);worker.shutdown();if(::feedback.isInitialized)feedback.release();super.onDestroy()}
-    override fun onSaveInstanceState(outState:Bundle){outState.putInt("page",page);super.onSaveInstanceState(outState)}
-    override fun onNewIntent(intent:Intent){super.onNewIntent(intent);if(::state.isInitialized){page=0;showingDiary=false;state=PhoneEngine.dispatch(this,Action.Refresh,reschedule=true);render()}}
-    private fun showError(){
-        if(!foreground&&::state.isInitialized)return
-        foreground=false;PhoneEngine.visible=false;handler.removeCallbacks(ticker)
-        val v=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(24),dp(32),dp(24),dp(32));setBackgroundColor(bg)}
-        v.addView(label("No se pudo leer o guardar el temporizador.",20f,ivory,true))
-        v.addView(label("Tus datos no se borraron. Cierra y abre Digi para volver a intentar.",14f,muted))
-        v.addView(button("Volver a intentar"){recreate()})
-        setContentView(v)
-    }
-    private fun dp(x:Int)=(x*resources.displayMetrics.density+.5f).toInt()
-    private fun label(s:String,size:Float,color:Int=ivory,bold:Boolean=false)=TextView(this).apply{
-        text=s;textSize=size;setTextColor(color);includeFontPadding=false
-        typeface=Typeface.create("sans-serif",if(bold)Typeface.BOLD else Typeface.NORMAL)
+    private fun label(text:String,size:Float=14f,color:Int=ink,bold:Boolean=false)=TextView(this).apply{
+        this.text=text;textSize=size;setTextColor(color);if(bold)typeface=Typeface.DEFAULT_BOLD
         setLineSpacing(dp(2).toFloat(),1f)
     }
-    private fun column()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
-    private fun row()=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
-    private fun shape(fill:Int,stroke:Int=Color.TRANSPARENT,radius:Int=13)=GradientDrawable().apply{setColor(fill);cornerRadius=dp(radius).toFloat();setStroke(dp(1),stroke)}
-    private fun touch(fill:Int,stroke:Int=Color.TRANSPARENT,radius:Int=13)=RippleDrawable(ColorStateList.valueOf(0x32ffffff),shape(fill,stroke,radius),null)
-    private fun bind(v:View,enabled:Boolean=true,action:()->Unit){
-        v.isEnabled=enabled
-        v.isSoundEffectsEnabled=false;v.isHapticFeedbackEnabled=false
-        v.setOnClickListener{if(enabled){feedback.click();action()}}
+    private fun LinearLayout.addText(text:String,size:Float=14f,color:Int=ink,bold:Boolean=false):TextView=
+        label(text,size,color,bold).also{addView(it,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})}
+    private fun button(text:String,primary:Boolean=false,action:()->Unit)=Button(this).apply{
+        this.text=text;isAllCaps=false;textSize=14f;setTextColor(if(primary)dark else ink)
+        background=surface(if(primary)accent else 0xff2a3534.toInt(),10);minHeight=dp(48);setPadding(dp(12),dp(8),dp(12),dp(8))
+        setOnClickListener{action()}
     }
-    private fun button(s:String,primary:Boolean=false,selected:Boolean=false,enabled:Boolean=true,action:()->Unit)=TextView(this).apply{
-        text=s;textSize=if(primary)15f else 13f;gravity=Gravity.CENTER
-        setTextColor(if(primary||selected)0xff14241d.toInt() else if(enabled)ivory else muted)
-        typeface=Typeface.create("sans-serif",Typeface.BOLD);includeFontPadding=false
-        setPadding(dp(9),dp(8),dp(9),dp(8));minHeight=dp(45)
-        background=touch(if(primary||selected)accent else panel,if(primary||selected)Color.TRANSPARENT else border,12)
-        isClickable=true;isFocusable=true
-        accessibilityDelegate=object:View.AccessibilityDelegate(){override fun onInitializeAccessibilityNodeInfo(host:View,info:android.view.accessibility.AccessibilityNodeInfo){super.onInitializeAccessibilityNodeInfo(host,info);info.className="android.widget.Button"}}
-        bind(this,enabled,action)
-        if(!enabled)alpha=.48f
+    private fun LinearLayout.addButton(text:String,primary:Boolean=false,action:()->Unit):Button=
+        button(text,primary,action).also{addView(it,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5);bottomMargin=dp(7)})}
+    private fun section(parent:LinearLayout):LinearLayout=LinearLayout(this).apply{
+        orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(16),dp(16),dp(12));background=surface(card)
+        parent.addView(this,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(13)})
     }
-    private fun add(parent:LinearLayout,v:View,top:Int=0,height:Int=-2){
-        parent.addView(v,LinearLayout.LayoutParams(-1,if(height<0)height else dp(height)).apply{topMargin=dp(top)})
+    override fun onCreate(saved:Bundle?){
+        super.onCreate(saved);window.statusBarColor=bg;window.navigationBarColor=bg
+        DigiMemory.identity(this)
+        tab=saved?.getInt("tab")?:0;render()
     }
-    private fun equal(parent:LinearLayout,v:View,margin:Int=4,height:Int=-2){
-        parent.addView(v,LinearLayout.LayoutParams(0,if(height<0)height else dp(height),1f).apply{marginEnd=dp(margin)})
-    }
-    private fun card(parent:LinearLayout=body,top:Int=12):LinearLayout=column().apply{
-        background=shape(panel,border,18);setPadding(dp(15),dp(15),dp(15),dp(15));add(parent,this,top)
-    }
-    private fun flexibleLine(parent:LinearLayout,left:String,right:String,top:Int=0){
-        val r=row();r.addView(label(left,12f,muted),LinearLayout.LayoutParams(0,-2,1f));r.addView(label(right,12f,accent,true));add(parent,r,top)
-    }
-    private fun header(title:String,right:String=""){
-        val r=row();val mark=label("◇",25f,accent,true).apply{gravity=Gravity.CENTER}
-        r.addView(mark,LinearLayout.LayoutParams(dp(30),dp(34)))
-        val t=label(title,23f,ivory,true);r.addView(t,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(7)})
-        if(right.isNotEmpty())r.addView(label(right,11f,muted))
-        add(body,r,0)
-    }
+    override fun onSaveInstanceState(out:Bundle){out.putInt("tab",tab);super.onSaveInstanceState(out)}
+    override fun onResume(){super.onResume();visible=true;handler.removeCallbacks(refresh);handler.post(refresh)}
+    override fun onPause(){visible=false;handler.removeCallbacks(refresh);super.onPause()}
     private fun render(){
-        if(!::state.isInitialized||destroyed)return
-        timer=null;progress=null;sprite=null;message=null;summary=null
-        val root=column().apply{setBackgroundColor(bg)}
-        val width=(resources.displayMetrics.widthPixels/resources.displayMetrics.density).toInt()
-        val horizontal=if(width>560)(width-500)/2 else if(page==0)10 else 20
-        val viewport=ScrollView(this).apply{isFillViewport=false;isVerticalScrollBarEnabled=false;setClipToPadding(false)}
-        scroll=viewport
-        body=column().apply{setPadding(dp(horizontal),dp(15),dp(horizontal),dp(22))}
-        viewport.addView(body,FrameLayout.LayoutParams(-1,-2));root.addView(viewport,LinearLayout.LayoutParams(-1,0,1f))
-        homeDock=if(page==0&&!evaluating())column().apply{setPadding(dp(horizontal),0,dp(horizontal),dp(4));setBackgroundColor(bg)} else null
-        when(page){0->renderHome();1->if(showingDiary)renderDiary() else renderStats();else->renderSettings()}
-        homeDock?.takeIf{it.childCount>0}?.let{root.addView(it,LinearLayout.LayoutParams(-1,-2))}
-        val nav=row().apply{setPadding(dp(horizontal),dp(6),dp(horizontal),dp(5));background=shape(bg,border,0)}
-        listOf("◇" to "Digi","▥" to "Registro","⚙" to "Ajustes").forEachIndexed{i,(icon,name)->
-            val item=column().apply{gravity=Gravity.CENTER;minimumHeight=dp(53);background=touch(bg)}
-            add(item,label(icon,21f,if(page==i)accent else muted).apply{gravity=Gravity.CENTER})
-            add(item,label(name,11f,if(page==i)accent else muted,page==i).apply{gravity=Gravity.CENTER},3)
-            item.contentDescription=name;bind(item){page=i;showingDiary=false;render()}
-            equal(nav,item,0,53)
+        val page=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(bg);setPadding(dp(16),dp(12),dp(16),dp(12))}
+        val header=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL;orientation=LinearLayout.HORIZONTAL}
+        val logo=ImageView(this).apply{setImageResource(R.drawable.ic_app);contentDescription="Icono de Digi"}
+        header.addView(logo,LinearLayout.LayoutParams(dp(46),dp(46)).apply{rightMargin=dp(12)})
+        val head=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        nameLabel=head.addText(DigiMemory.identity(this).name,25f,ink,true)
+        val installedVersion=runCatching{packageManager.getPackageInfo(packageName,0).versionName}.getOrNull() ?: "—"
+        head.addText("Versión $installedVersion",12f,secondary)
+        header.addView(head,LinearLayout.LayoutParams(0,-2,1f));page.addView(header)
+        val nav=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+        listOf("Digi","Chat","Cerebro","Estado").forEachIndexed{i,t->
+            nav.addView(button(t,tab==i){tab=i;render()},LinearLayout.LayoutParams(0,dp(48),1f).apply{rightMargin=dp(if(i==3)0 else 4)})
         }
-        root.addView(nav,LinearLayout.LayoutParams(-1,-2));setContentView(root)
-        updateDynamic()
+        page.addView(nav,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10);bottomMargin=dp(14)})
+        val scroll=ScrollView(this).apply{isFillViewport=true}
+        root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        scroll.addView(root);page.addView(scroll,LinearLayout.LayoutParams(-1,0,1f));setContentView(page)
+        when(tab){0->home();1->chat();2->brain();else->diagnostic()}
+        refreshStatus()
     }
-    private fun evaluating()=state.stage==Stage.EVALUATION||state.stage==Stage.REST_EVALUATION
-    private fun phase()=state.active?.phase?:state.readyPhase
-    private fun focusCount()=state.records.count{it.journey==state.journey&&it.phase==Phase.FOCUS&&it.status==Status.COMPLETE}
-    private fun longRest()=prefs.getBoolean("long_rest_on",true)&&focusCount()>0&&focusCount()%4==0
-    private fun restMinutes()=if(longRest())prefs.getInt("long_rest",15).coerceIn(1,30) else state.settings.restMinutes
-    private fun planned()=state.active?.plannedMs?:if(phase()==Phase.REST)restMinutes()*MINUTE else state.settings.focusMinutes*MINUTE
-    private fun visibleRemaining()=if(state.stage==Stage.READY)planned() else state.remaining(PhoneEngine.clock(this))
-    private fun mood():SpriteAnimation{
-        if(comment!=null)return SpriteAnimation.TALK
-        if(SystemClock.uptimeMillis()<reactionUntil)return reaction?:SpriteAnimation.IDLE
-        return when(state.stage){Stage.FOCUS->SpriteAnimation.FOCUS;Stage.REST->SpriteAnimation.REST;Stage.PAUSED_FOCUS,Stage.PAUSED_REST->SpriteAnimation.PAUSE;Stage.EVALUATION,Stage.REST_EVALUATION->SpriteAnimation.APPROVE;else->SpriteAnimation.IDLE}
+    private fun home(){
+        val control=section(root);control.addText("Digi flotante",18f,ink,true)
+        status=control.addText("",14f,secondary)
+        start=control.addButton("Activar",true){toggleOverlay()}
+        control.addText("Al activarlo, Digi permanece visible también sobre su panel de observación. Puedes detenerlo aquí o en la notificación.",13f,secondary)
+        animation=Switch(this).apply{text="Animaciones";setTextColor(ink);isChecked=DigiMemory.prefs(this@PhoneActivity).getBoolean("animation",true)
+            setOnCheckedChangeListener{_,on->DigiMemory.prefs(this@PhoneActivity).edit().putBoolean("animation",on).apply()}}
+        control.addView(animation)
+        val settings=section(root);settings.addText("Percepción",18f,ink,true)
+        usageToggle=Switch(this).apply{text="Registrar tiempo de aplicaciones";setTextColor(ink)
+            isChecked=DigiMemory.prefs(this@PhoneActivity).getBoolean("floating_usage",false)
+            setOnCheckedChangeListener{_,on->
+                DigiMemory.prefs(this@PhoneActivity).edit().putBoolean("floating_usage",on).apply()
+                if(on&&!DigiUsage.allowed(this@PhoneActivity))openUsageSettings()
+                refreshStatus()
+            }}
+        settings.addView(usageToggle)
+        usageStatus=settings.addText("",13f,secondary)
+        settings.addButton("Permiso de uso"){openUsageSettings()}
+        settings.addButton("Ver tiempo de hoy"){showUsage()}
+        settings.addButton("Borrar registro de uso"){AlertDialog.Builder(this).setTitle("¿Borrar tiempos registrados?")
+            .setMessage("No se borrará la identidad ni la memoria de Digi.").setNegativeButton("Cancelar",null)
+            .setPositiveButton("Borrar"){_,_->DigiUsage.clear(this);Toast.makeText(this,"Registro borrado",Toast.LENGTH_SHORT).show()}.show()}
+        val id=section(root);id.addText("Identidad",18f,ink,true)
+        id.addButton("Cambiar nombre"){val e=EditText(this).apply{setSingleLine(true);setText(DigiMemory.identity(this@PhoneActivity).name)}
+            AlertDialog.Builder(this).setTitle("Nombre").setView(e).setNegativeButton("Cancelar",null)
+                .setPositiveButton("Guardar"){_,_->DigiMemory.rename(this,e.text.toString());render()}.show()}
+        id.addButton("Créditos del sprite"){val license=assets.open("digi/chromium-trex-LICENSE.txt").bufferedReader().use{it.readText()}
+            AlertDialog.Builder(this).setTitle("Créditos y licencia").setMessage(license).setPositiveButton("Cerrar",null).show()}
     }
-    private fun react(animation:SpriteAnimation,positive:Boolean=true){
-        reaction=animation;reactionUntil=SystemClock.uptimeMillis()+2600
-        if(foreground)feedback.reaction(positive)
-    }
-    private fun stageChanged(before:State){
-        if(state.stage!=before.stage){
-            comment=null
-            if(evaluating()){page=0;showingDiary=false;react(SpriteAnimation.APPROVE);refreshData()}
-            else if(state.records!=before.records)refreshData()
-        }
-    }
-    private fun commit(action:Action){
-        try{
-            val before=state
-            state=PhoneEngine.dispatch(this,action,before.revision)
-            if(state.revision!=before.revision){
-                stageChanged(before)
-                if(action is Action.Evaluate&&!evaluating()){
-                    val score=action.value.score
-                    val recent=state.records.filter{it.validFocus}.mapNotNull{it.evaluation?.score}
-                    val trend=if(recent.size>=6)recent.takeLast(3).average()-recent.dropLast(3).takeLast(3).average() else 0.0
-                    when{
-                        action.value.worked==Worked.NO->react(SpriteAnimation.ENCOURAGE,false)
-                        score==10->react(SpriteAnimation.CELEBRATE)
-                        score!=null&&score>=8->react(SpriteAnimation.HAPPY)
-                        score!=null&&score>=5&&trend>-1->react(if(trend>=1)SpriteAnimation.HAPPY else SpriteAnimation.APPROVE)
-                        score!=null->react(SpriteAnimation.ENCOURAGE,false)
-                    }
-                }
-                if(action is Action.RestActivity&&!evaluating())react(SpriteAnimation.APPROVE)
-                if(state.records!=before.records)refreshData()
-            }
-            render()
-        }catch(e:Exception){showError()}
-    }
-    private fun requestComment(){
-        if(page!=0||evaluating()||state.adaptation.proposal!=null||state.canSkipRest||state.stage==Stage.FOCUS||state.stage==Stage.PAUSED_FOCUS)return
-        if(comment!=null){tapComment();return}
-        if(!dataReady){Toast.makeText(this,"Digi está revisando tus registros.",Toast.LENGTH_SHORT).show();return}
-        val selected=CommentSelector.choose(pool,LocalDate.now())?:return
-        comment=selected;commentStart=SystemClock.uptimeMillis();commentFinished=if(reduced)commentStart else 0
-        react(SpriteAnimation.TALK);updateDynamic()
-    }
-    private fun tapComment(){
-        val v=comment?:return
-        if(commentFinished==0L){commentFinished=SystemClock.uptimeMillis();message?.text=v}
-        else{comment=null;reactionUntil=0;updateDynamic()}
-    }
-    private fun updateDynamic(){
-        if(!::state.isInitialized)return
-        val now=SystemClock.uptimeMillis()
-        val remaining=visibleRemaining();val secs=ceil(remaining/1000.0).toLong()
-        timer?.text=String.format(Locale.ROOT,"%02d:%02d",secs/60,secs%60)
-        progress?.progress=(1000L*(planned()-remaining).coerceIn(0,planned())/planned().coerceAtLeast(1)).toInt()
-        val text=comment
-        if(text!=null){
-            if(commentFinished==0L){val n=((now-commentStart)/34).toInt().coerceIn(0,text.length);message?.text=text.take(n);if(n==text.length)commentFinished=now}
-            else{message?.text=text;if(now-commentFinished>=30000){comment=null;reactionUntil=0}}
-        }
-        if(comment==null)message?.text=when{
-            state.canSkipRest->"No te preocupes, el siguiente será mejor."
-            state.adaptation.proposal!=null->"Tengo una propuesta para tus próximos ciclos."
-            state.running&&phase()==Phase.FOCUS->"Estoy aquí contigo."
-            state.running->"Es momento de descansar."
-            state.paused->"Pausa. Cuando estés listo, seguimos."
-            reaction==SpriteAnimation.ENCOURAGE&&now<reactionUntil->"Vamos paso a paso. Tú puedes."
-            reaction==SpriteAnimation.CELEBRATE&&now<reactionUntil->"¡Excelente trabajo!"
-            reaction!=null&&now<reactionUntil->"¡Bien hecho!"
-            phase()==Phase.REST->"Tomemos un descanso."
-            else->"¿Empezamos a concentrarnos?"
-        }
-        sprite?.update(mood(),reduced,accent)
-    }
-    private fun renderHome(){
-        val date=LocalDate.now().format(DateTimeFormatter.ofPattern("EEE, d MMM",Locale("es","AR")))
-        header("Digi",date)
-        if(evaluating()){renderEvaluation();return}
-        val art=PhoneSprite(this,world=habitat).apply{update(mood(),reduced,accent);bind(this){requestComment()}}
-        sprite=art
-        val screenHeight=(resources.displayMetrics.heightPixels/resources.displayMetrics.density).toInt()
-        val habitatHeight=(screenHeight*.70f).toInt().coerceIn(260,760)
-        add(body,art,6,habitatHeight)
-        message=label("",14f,ivory).apply{gravity=Gravity.CENTER;setPadding(dp(8),dp(5),dp(8),dp(5));minHeight=dp(43);bind(this){if(comment!=null)tapComment() else requestComment()}}
-        add(body,message!!,0)
-        val proposal=state.adaptation.proposal
-        if(proposal!=null){
-            val c=card();add(c,label("Propuesta de Digi",16f,accent,true));add(c,label("Probemos ${proposal.toMinutes} minutos de concentración en lugar de ${proposal.fromMinutes}.",14f),8)
-            val r=row();equal(r,button("Aceptar",true){commit(Action.ResolveProposal(true))},6);equal(r,button("Mantener"){commit(Action.ResolveProposal(false))},0);add(c,r,12)
-            return
-        }
-        if(state.canSkipRest){
-            val c=card();add(c,label("¿Quieres hacer el descanso?",16f,ivory,true))
-            val r=row();equal(r,button("Descansar",true){commit(Action.KeepRest)},6);equal(r,button("Saltar descanso"){commit(Action.SkipRest)},0);add(c,r,12)
-            return
-        }
-        val c=card(parent=homeDock?:body,top=0).apply{setPadding(dp(12),dp(8),dp(12),dp(8))}
-        val focus=phase()==Phase.FOCUS
-        val r=row();r.addView(label("●  "+if(focus)"Concentración" else if(longRest())"Descanso largo" else "Descanso",13f,if(focus)accent else 0xff92c9cb.toInt(),true),LinearLayout.LayoutParams(0,-2,1f))
-        val index=if(focus)focusCount()%4+1 else ((focusCount()-1).coerceAtLeast(0)%4)+1
-        r.addView(label("Ciclo $index de 4",11f,muted));add(c,r)
-        timer=label("25:00",38f,ivory).apply{typeface=Typeface.MONOSPACE;gravity=Gravity.CENTER;setSingleLine(true);setAutoSizeTextTypeUniformWithConfiguration(22,40,1,android.util.TypedValue.COMPLEX_UNIT_SP)}
-        val control=row();control.addView(timer!!,LinearLayout.LayoutParams(0,dp(48),1f).apply{marginEnd=dp(8)})
-        progress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=1000;progressTintList=ColorStateList.valueOf(if(focus)accent else 0xff92c9cb.toInt());progressBackgroundTintList=ColorStateList.valueOf(border)}
-        val main=if(state.running)"Ⅱ  Pausar" else if(state.paused)"▶  Reanudar" else if(focus)"▶  Iniciar sesión" else "▶  Iniciar descanso"
-        equal(control,button(main,true){
-            comment=null
-            val action=when{state.running->Action.Pause;state.paused->Action.Resume;phase()==Phase.REST&&longRest()->Action.StartRest(restMinutes());else->Action.Start}
-            commit(action)
-            if(state.running){requestNotification();if(!PhoneEngine.exact(this)&&!lastApiReminder){lastApiReminder=true;Toast.makeText(this,"Activa alarmas exactas en Ajustes para avisos puntuales con pantalla apagada.",Toast.LENGTH_LONG).show()}}
-        },0,48)
-        add(c,control,4)
-        add(c,progress!!,3,4)
-        if(state.running||state.paused){
-            val actions=row()
-            actions.addView(label("${state.settings.focusMinutes} min / ${restMinutes()} min",11f,muted),LinearLayout.LayoutParams(0,-2,1f))
-            val cancel=label("Cancelar sesión",12f,accent,true).apply{gravity=Gravity.CENTER;minimumHeight=dp(32);setPadding(dp(8),0,dp(8),0);bind(this){confirmCancel()}}
-            actions.addView(cancel,LinearLayout.LayoutParams(-2,dp(32)));add(c,actions,0)
-        }else flexibleLine(c,"${state.settings.focusMinutes} min de foco","${restMinutes()} min de descanso",5)
-        summary=label("",13f,muted).apply{setPadding(dp(3),dp(1),dp(3),0)}
-        add(body,summary!!,15);updateSummary()
-    }
-    private fun confirmCancel(){
-        AlertDialog.Builder(this).setTitle("¿Cancelar esta sesión?").setMessage("Se conservará el tiempo transcurrido como sesión cancelada, sin atribuir concentración.")
-            .setNegativeButton("Seguir"){_,_->feedback.click()}.setPositiveButton("Cancelar sesión"){_,_->feedback.click();commit(Action.Finish(false))}.show()
-    }
-    private fun renderEvaluation(){
-        val pending=state.records.firstOrNull{it.id==state.pending}
-        val art=PhoneSprite(this,false,habitat).apply{update(SpriteAnimation.APPROVE,reduced,accent)}
-        sprite=art;add(body,art,2,139)
-        add(body,label("${(pending?.activeMs?:0)/MINUTE} minutos completados",13f,accent,true),4)
-        if(state.stage==Stage.REST_EVALUATION){
-            add(body,label("¿Cómo descansaste?",24f,ivory,true),10)
-            add(body,label("Elige una actividad principal.",13f,muted),7)
-            RestActivity.entries.chunked(2).forEach{activities->
-                val r=row();activities.forEachIndexed{i,a->equal(r,button(activityName(a)){commit(Action.RestActivity(a))},if(i==0)6 else 0,45)};add(body,r,7)
-            }
-            add(body,button("Omitir respuesta"){commit(Action.RestActivity(null))},13);return
-        }
-        val draft=state.draft?:EvaluationDraft()
-        if(draft.worked!=Worked.YES){
-            add(body,label("¿Estuviste trabajando?",24f,ivory,true),9)
-            add(body,label("No pasa nada si te costó concentrarte.",13f,muted),7)
-            add(body,button("Sí, estuve trabajando",true){commit(Action.SaveDraft(EvaluationDraft(Worked.YES)))},21,49)
-            add(body,button("No, fue improductivo"){commit(Action.Evaluate(Evaluation(Worked.NO)))},10,48)
-            add(body,button("Omitir evaluación"){commit(Action.Evaluate(Evaluation(Worked.OMITTED)))},10,45)
-            return
-        }
-        add(body,label("¿Cuánto lograste concentrarte?",23f,ivory,true),9)
-        add(body,label("Evalúa tu concentración durante este ciclo.",13f,muted),7)
-        (1..10).chunked(5).forEach{numbers->
-            val r=row()
-            numbers.forEachIndexed{i,n->equal(r,button(n.toString(),selected=draft.score==n){commit(Action.SaveDraft(draft.copy(score=n)))},if(i==4)0 else 5,45)}
-            add(body,r,8)
-        }
-        flexibleLine(body,"Me costó mucho","Concentración total",8)
-        val c=card(top=14);add(c,label("¿Podías continuar un poco más?",14f,ivory,true))
-        val r=row();equal(r,button("Sí",selected=draft.canContinue==true){commit(Action.SaveDraft(draft.copy(canContinue=true)))},6);equal(r,button("No",selected=draft.canContinue==false){commit(Action.SaveDraft(draft.copy(canContinue=false)))},0);add(c,r,10)
-        add(body,button("Continuar al descanso  →",true,enabled=draft.score!=null&&draft.canContinue!=null){
-            val d=state.draft?:return@button;commit(Action.Evaluate(Evaluation(Worked.YES,d.score!!,d.canContinue!!)))
-        },15,49)
-        add(body,button("Cambiar respuesta anterior"){commit(Action.SaveDraft(EvaluationDraft()))},8)
-    }
-    private fun activityName(a:RestActivity)=when(a){RestActivity.SWEEP->"Barrer";RestActivity.TIDY->"Ordenar";RestActivity.SLEEP->"Siesta / dormir";RestActivity.PHONE->"Celular";RestActivity.WHATSAPP->"WhatsApp";RestActivity.TIKTOK->"TikTok";RestActivity.WALK->"Caminar";RestActivity.OTHER->"Otra";RestActivity.MUSIC->"Escuchar música";RestActivity.NOTHING->"No hacer nada"}
-    private fun refreshData(){
-        if(destroyed||!::state.isInitialized)return
-        if(refreshing){refreshAgain=true;return}
-        refreshing=true;val snapshot=state
-        worker.execute{
-            val result=runCatching{
-                PhoneEngine.mirror(this,snapshot)
-                val s=PhoneEngine.store(this);val h=s.history();val day=LocalDate.now()
-                Triple(h,s.refreshFindings(day),s.diary()) to day
-            }
-            handler.post{
-                if(destroyed)return@post
-                refreshing=false
-                result.onSuccess{(data,day)->records=data.first;pool=data.second;diary=data.third;analyzedDate=day;dataReady=true;dataError=false}
-                    .onFailure{dataError=true;analyzedDate=LocalDate.now()}
-                if(foreground){if(page==1)render();else updateSummary()}
-                if(refreshAgain){refreshAgain=false;refreshData()}
-            }
-        }
-    }
-    private fun combined():List<Record> = if(dataReady)HistorySync.merge(records,state.records).records else state.records
-    private fun updateSummary(){
-        val today=LocalDate.now().toString();val valid=combined().filter{it.localDate==today&&it.validFocus};val m=valid.sumOf{it.activeMs}/MINUTE
-        summary?.text="${m/60}h ${m%60}m de foco hoy    ·    ${valid.size} ciclos productivos"
-    }
-    private fun renderStats(){
-        header("Registro",LocalDate.now().format(DateTimeFormatter.ofPattern("d MMM",Locale("es","AR"))))
-        val filters=row();listOf("Hoy","Semana","Mes").forEachIndexed{i,s->equal(filters,button(s,selected=period==i){period=i;render()},if(i==2)0 else 5,42)};add(body,filters,15)
-        val today=LocalDate.now();val start=when(period){0->today;1->today.minusDays(6);else->today.withDayOfMonth(1)}
-        val history=combined().filter{runCatching{LocalDate.parse(it.localDate) in start..today}.getOrDefault(false)}
-        val focus=history.filter{it.phase==Phase.FOCUS};val valid=focus.filter{it.validFocus};val effective=valid.sumOf{it.activeMs}/MINUTE
-        val avg=valid.mapNotNull{it.evaluation?.score}.takeIf{it.isNotEmpty()}?.average()
-        val summary=card();add(summary,label("Concentración efectiva",13f,muted));add(summary,label("${effective/60}h ${effective%60}m",30f,ivory,true),5)
-        flexibleLine(summary,"${valid.size} ciclos productivos",avg?.let{String.format(Locale("es","AR"),"%.1f / 10",it)}?:"Sin evaluación",9)
-        add(summary,label("Temporizador: ${focus.sumOf{it.activeMs}/MINUTE} min · Improductivos: ${focus.count{it.evaluation?.worked==Worked.NO}}",11f,muted),8)
-        val hourly=card();add(hourly,label("Concentración por hora",15f,ivory,true))
-        val scores=(0..23).map{h->valid.filter{Instant.ofEpochMilli(it.startedWallMs).atZone(ZoneId.of(it.zone)).hour==h}.mapNotNull{it.evaluation?.score}.takeIf{it.isNotEmpty()}?.average()?:0.0}
-        add(hourly,PhoneChart(this,scores,accent,10.0,listOf("00","06","12","18","23"),"Concentración media por hora"),9,125)
-        if(period!=0){val daily=card();add(daily,label("Minutos efectivos por día",15f,ivory,true))
-            val dates=generateSequence(start){it.plusDays(1)}.takeWhile{it<=today}.toList()
-            val values=dates.map{d->valid.filter{it.localDate==d.toString()}.sumOf{it.activeMs}.toDouble()/MINUTE}
-            add(daily,PhoneChart(this,values,accent,values.maxOrNull()?.coerceAtLeast(1.0)?:1.0,listOf(start.dayOfMonth.toString(),today.dayOfMonth.toString()),"Minutos efectivos por día"),9,116)
-        }
-        if(valid.isNotEmpty()){
-            val c=card();val best=scores.indices.filter{scores[it]>0}.maxByOrNull{scores[it]}
-            flexibleLine(c,"Hora con mayor media",best?.let{"%02d:00".format(it)}?:"—")
-            add(c,label("Resumen descriptivo; no implica certeza estadística.",11f,muted),6)
-        }
-        val insight=card();val r=row();val mini=PhoneSprite(this,false).apply{update(SpriteAnimation.TALK,reduced,accent)}
-        r.addView(mini,LinearLayout.LayoutParams(dp(65),dp(65)))
-        val words=column();add(words,label("Un hallazgo de Digi",14f,accent,true))
-        val latest=pool.maxByOrNull{it.unlocked}
-        add(words,label(latest?.text?:if(dataError)"No se pudo actualizar el análisis." else if(!dataReady)"Analizando tus registros…" else "Todavía no hay evidencia suficiente.",13f),5)
-        r.addView(words,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(9)});add(insight,r)
-        add(insight,button("Abrir diario  →"){showingDiary=true;render()},9)
-        val hist=card();add(hist,label("Historial",15f,ivory,true))
-        if(history.isEmpty())add(hist,label("Todavía no hay registros en este período.",13f,muted),8)
-        history.sortedByDescending{it.startedWallMs}.take(100).forEach{r->
-            val outcome=when{r.validFocus->"Foco ${r.evaluation!!.score}/10";r.evaluation?.worked==Worked.NO->"Improductivo";r.phase==Phase.REST&&r.restAnswered->r.activity?.let(::activityName)?:"Sin actividad";r.status==Status.SKIPPED->"Saltado";r.status==Status.CANCELLED->"Cancelado";r.status==Status.EARLY->"Anticipado";else->"Sin evaluación"}
-            add(hist,label("${r.localDate} · ${if(r.phase==Phase.FOCUS)"Foco" else "Descanso"} · ${r.activeMs/MINUTE} min · $outcome",12f,muted),10)
-        }
-    }
-    private fun renderDiary(){
-        header("Diario")
-        add(body,button("← Volver al registro"){showingDiary=false;render()},14)
-        if(diary.isEmpty())add(body,label(if(dataError)"No se pudo leer el diario." else "Digi aún no ha encontrado patrones con evidencia suficiente.",14f,muted),20)
-        diary.forEach{entry->val c=card();add(c,label(entry.finding.unlocked+if(entry.active)" · Vigente" else " · Histórico",11f,accent));add(c,label(if(entry.active)entry.latestText else entry.finding.text,15f),8)}
-    }
-    private fun setting(parent:LinearLayout,name:String,value:String,enabled:Boolean=true,action:()->Unit){
-        val r=row().apply{minimumHeight=dp(48);background=touch(panel);setPadding(0,dp(6),0,dp(6))}
-        r.addView(label(name,13f,if(enabled)ivory else muted),LinearLayout.LayoutParams(0,-2,1f));r.addView(label(value,12f,accent))
-        bind(r,enabled,action);add(parent,r)
-    }
-    private fun toggle(parent:LinearLayout,name:String,key:String,default:Boolean=true,after:()->Unit={}){
-        val r=row().apply{minimumHeight=dp(48)}
-        r.addView(label(name,13f),LinearLayout.LayoutParams(0,-2,1f))
-        val sw=Switch(this).apply{isChecked=prefs.getBoolean(key,default);isSoundEffectsEnabled=false;thumbTintList=ColorStateList.valueOf(accent);trackTintList=ColorStateList.valueOf(border);contentDescription=name
-            setOnCheckedChangeListener{_,checked->feedback.click();prefs.edit().putBoolean(key,checked).apply();after()}}
-        r.addView(sw);add(parent,r)
-    }
-    private fun numberDialog(title:String,value:Int,min:Int,max:Int,onApply:(Int)->Unit){
-        val input=EditText(this).apply{setText(value.toString());inputType=android.text.InputType.TYPE_CLASS_NUMBER;setSelectAllOnFocus(true)}
-        val dlg=AlertDialog.Builder(this).setTitle(title).setView(input).setNegativeButton("Cancelar"){_,_->feedback.click()}.setPositiveButton("Guardar",null).create()
-        dlg.setOnShowListener{dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
-            feedback.click();val n=input.text.toString().toIntOrNull()
-            if(n==null||n !in min..max){input.error="Entre $min y $max minutos";return@setOnClickListener};dlg.dismiss();onApply(n)
-        }};dlg.show()
-    }
-    private fun floatingToggle(){
+    private fun toggleOverlay(){
         if(FloatingDigiService.running){
-            stopService(Intent(this,FloatingDigiService::class.java))
-            handler.postDelayed({if(foreground&&page==2)render()},350)
+            stopService(Intent(this,FloatingDigiService::class.java));handler.postDelayed({if(visible)refreshStatus()},300);return
+        }
+        if(!Settings.canDrawOverlays(this)){
+            runCatching{startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:$packageName")))}
+                .onFailure{Toast.makeText(this,"Abre Ajustes y autoriza ventanas superpuestas.",Toast.LENGTH_LONG).show()}
             return
         }
-        if(!AndroidSettings.canDrawOverlays(this)){
-            AlertDialog.Builder(this).setTitle("Digi sobre otras aplicaciones")
-                .setMessage("Permite que Digi aparezca en una pequeña ventana flotante. No podrá leer el texto ni los toques de otras aplicaciones. Después de conceder el permiso, vuelve aquí y pulsa Activar.")
-                .setNegativeButton("Ahora no",null).setPositiveButton("Abrir permisos"){_,_->
-                    runCatching{startActivity(Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:$packageName")))}
-                        .onFailure{Toast.makeText(this,"Abre Ajustes > Acceso especial > Aparecer encima.",Toast.LENGTH_LONG).show()}
-                }.show()
-            return
+        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),51);return
         }
-        runCatching{startForegroundService(Intent(this,FloatingDigiService::class.java))}
-            .onSuccess{requestNotification();handler.postDelayed({if(foreground&&page==2)render()},450)}
-            .onFailure{Toast.makeText(this,"No se pudo activar Digi flotante.",Toast.LENGTH_LONG).show()}
+        launchDigi()
     }
-    private fun usageToggle(){
-        if(prefs.getBoolean("floating_usage",false)&&DigiUsage.allowed(this)){
-            prefs.edit().putBoolean("floating_usage",false).apply();render();return
+    override fun onRequestPermissionsResult(code:Int,permissions:Array<out String>,results:IntArray){
+        super.onRequestPermissionsResult(code,permissions,results)
+        if(code==51){
+            if(results.firstOrNull()==PackageManager.PERMISSION_GRANTED)launchDigi()
+            else Toast.makeText(this,"Se requiere la notificación para detener Digi desde otra app.",Toast.LENGTH_LONG).show()
         }
-        AlertDialog.Builder(this).setTitle("Registrar tiempo de uso")
-            .setMessage("Digi puede guardar totales aproximados de tiempo por aplicación, solo mientras esté activo y la pantalla esté desbloqueada. No lee texto, mensajes, pantalla ni toques. Los datos permanecen en el teléfono. Puedes desactivar o borrar el registro cuando quieras.")
-            .setNegativeButton("No activar",null).setPositiveButton("Activar"){_,_->
-                prefs.edit().putBoolean("floating_usage",true).apply()
-                if(!DigiUsage.allowed(this))runCatching{startActivity(Intent(AndroidSettings.ACTION_USAGE_ACCESS_SETTINGS))}
-                    .onFailure{Toast.makeText(this,"Abre Ajustes > Acceso de uso.",Toast.LENGTH_LONG).show()}
-                else render()
-            }.show()
     }
-    private fun realPrankToggle(){
-        if(prefs.getBoolean("floating_real_pranks",false)){
-            prefs.edit().putBoolean("floating_real_pranks",false).apply();render();return
-        }
-        AlertDialog.Builder(this).setTitle("Travesuras reales: solo calculadora")
-            .setMessage("Digi puede pulsar una tecla numérica (0–9) en calculadoras compatibles de Samsung, Google o Android, tras al menos 8 segundos sin interacción. Espera al menos 4 minutos entre travesuras. Puede modificar el número que estabas calculando. No actúa en otras aplicaciones. Requiere un permiso de accesibilidad voluntario; puedes desactivarlo aquí o en Android.")
-            .setNegativeButton("Cancelar",null)
-            .setPositiveButton("Activar y abrir ajustes"){_,_->
-                prefs.edit().putBoolean("floating_real_pranks",true).apply();render()
-                runCatching{startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS))}
-            }.show()
+    private fun launchDigi(){runCatching{startForegroundService(Intent(this,FloatingDigiService::class.java))}
+        .onFailure{Toast.makeText(this,"No se pudo iniciar Digi",Toast.LENGTH_LONG).show()}
+        handler.postDelayed({if(visible)refreshStatus()},500)
     }
-    private fun renderFloatingSettings(){
-        add(body,label("Digi flotante",14f,accent,true),17)
-        val f=card(top=8)
-        setting(f,"Mascota sobre otras aplicaciones",if(FloatingDigiService.running)"Detener" else "Activar  ›"){floatingToggle()}
-        add(f,label("Camina, juega y duerme. Unos pocos mimos lo alegran; demasiados seguidos hacen que proteste y se esconda un rato. Mantén el arrastre para moverlo durante una travesura. Aprende a evitar lugares de los que lo apartas. Mantén pulsado sin mover para alternar sentado, acostado y libre.",11f,muted),3)
-        toggle(f,"Travesuras","floating_pranks",true)
-        val realOpt=prefs.getBoolean("floating_real_pranks",false)
-        setting(f,"Travesuras reales (calculadora)",if(!realOpt)"Desactivadas  ›" else if(DigiClickService.connected())"Activas" else "Pendientes"){realPrankToggle()}
-        if(realOpt&&!DigiClickService.connected())setting(f,"Permiso de accesibilidad","Abrir  ›"){runCatching{startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS))}}
-        setting(f,"Tiempo de uso por aplicación",if(DigiUsage.optedIn(this))"Activo" else "Activar  ›"){usageToggle()}
-        add(f,label("Solo totales locales; no se captura lo que escribes, miras o tocas.",11f,muted),2)
-        val today=DigiUsage.today(this)
-        if(today.isNotEmpty()){
-            add(f,label("Uso registrado hoy",13f,accent,true),12)
-            today.take(8).forEach{(pkg,ms)->
-                val sec=ms/1000;val duration=if(sec>=60)"${sec/60} min" else "${sec} s"
-                flexibleLine(f,DigiUsage.label(this,pkg),duration,6)
+    private fun openUsageSettings(){runCatching{startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))}
+        .onFailure{Toast.makeText(this,"Permiso no disponible",Toast.LENGTH_SHORT).show()}}
+    private fun formatTime(ms:Long):String{val m=ms/60000;return if(m>=60)"${m/60} h ${m%60} min" else if(m>0)"$m min" else "${ms/1000} s"}
+    private fun showUsage(){
+        if(!DigiUsage.optedIn(this)){Toast.makeText(this,"Activa el registro y el permiso de uso primero.",Toast.LENGTH_LONG).show();return}
+        val rows=DigiUsage.today(this).take(30).joinToString("\n"){(pkg,time)->"${DigiUsage.label(this,pkg)} · ${formatTime(time)}"}.ifBlank{"Sin actividad registrada. Solo se mide mientras Digi está activo."}
+        AlertDialog.Builder(this).setTitle("Tiempo de uso de hoy").setMessage(rows).setPositiveButton("Cerrar",null).show()
+    }
+    private fun chat(){
+        root.addText("Conversación local",21f,ink,true)
+        root.addText("El cerebro responde en el dispositivo. Se recuerdan hasta 24 mensajes en el almacenamiento privado.",13f,secondary)
+        chatLog=section(root);lastChatSnapshot="";populateChat()
+        val input=EditText(this).apply{hint="Mensaje";setTextColor(ink);setHintTextColor(secondary);maxLines=3;setSingleLine(false);setPadding(dp(12),dp(12),dp(12),dp(12));background=surface(card)}
+        root.addView(input,LinearLayout.LayoutParams(-1,-2))
+        root.addButton("Enviar",true){
+            val text=input.text.toString().trim();if(text.isBlank())return@addButton
+            if(!LocalBrain.hasModel(this)){Toast.makeText(this,"Configura el modelo en Cerebro.",Toast.LENGTH_LONG).show();return@addButton}
+            val accepted=LocalBrain.chat(this,text){reply->
+                if(!isDestroyed&&tab==1){populateChat();if(reply.startsWith("No se pudo"))Toast.makeText(this,reply,Toast.LENGTH_LONG).show()}
             }
-            setting(f,"Borrar registro de uso","Borrar"){AlertDialog.Builder(this).setTitle("¿Borrar el tiempo de uso?").setMessage("No afecta tus pomodoros ni cristales.").setNegativeButton("Cancelar",null).setPositiveButton("Borrar"){_,_->DigiUsage.clear(this);render()}.show()}
+            if(accepted){input.text.clear();Toast.makeText(this,"Digi está pensando…",Toast.LENGTH_SHORT).show()}
+            else Toast.makeText(this,"Cerebro ocupado. Intenta nuevamente.",Toast.LENGTH_SHORT).show()
         }
     }
-    private fun renderSettings(){
-        header("Ajustes")
-        val configure=state.stage==Stage.READY&&!state.canSkipRest&&state.adaptation.proposal==null
-        add(body,label("Temporizador",14f,accent,true),18)
-        val c=card(top=8)
-        setting(c,"Concentración","${state.settings.focusMinutes} min  ›",configure){numberDialog("Minutos de concentración",state.settings.focusMinutes,10,90){commit(Action.Configure(state.settings.copy(focusMinutes=it)))}}
-        setting(c,"Descanso","${state.settings.restMinutes} min  ›",configure){numberDialog("Minutos de descanso",state.settings.restMinutes,1,30){commit(Action.Configure(state.settings.copy(restMinutes=it)))}}
-        setting(c,"Descanso largo","${prefs.getInt("long_rest",15)} min  ›",configure){numberDialog("Descanso largo cada cuatro ciclos",prefs.getInt("long_rest",15),1,30){prefs.edit().putInt("long_rest",it).apply();render()}}
-        toggle(c,"Descanso largo cada 4 ciclos","long_rest_on")
-        toggle(c,"Ajuste adaptativo","adaptive"){if(state.adaptation.proposal!=null&&!prefs.getBoolean("adaptive",true))commit(Action.ResolveProposal(false))}
-        if(!configure)add(c,label("Duraciones editables cuando no hay una sesión ni evaluación pendiente.",11f,muted),6)
-        add(body,label("Apariencia",14f,accent,true),17);val a=card(top=8);add(a,label("Color de la interfaz",13f))
-        val colors=row();palette.forEachIndexed{i,value->
-            val sw=View(this).apply{background=touch(value,if(accent==value)ivory else Color.TRANSPARENT,10);contentDescription=listOf("Dorado","Lavanda","Crema","Celeste","Verde","Rosa")[i];bind(this){prefs.edit().putInt("accent",i).apply();render()}}
-            equal(colors,sw,if(i==palette.lastIndex)0 else 7,36)
-        };add(a,colors,12)
-        toggle(a,"Animación de Digi","animation")
-        renderFloatingSettings()
-        add(body,label("Sonido y datos",14f,accent,true),17);val d=card(top=8)
-        toggle(d,"Sonidos","sound");toggle(d,"Vibración","vibration");toggle(d,"Notificaciones","notifications"){if(prefs.getBoolean("notifications",true)){prefs.edit().putBoolean("asked_notifications",false).apply();requestNotification()}}
-        setting(d,"Alarmas exactas",if(PhoneEngine.exact(this))"Permitidas" else "Activar  ›"){if(Build.VERSION.SDK_INT>=31&&!PhoneEngine.exact(this))runCatching{startActivity(Intent(AndroidSettings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:$packageName")))}else Toast.makeText(this,"Los avisos están habilitados.",Toast.LENGTH_SHORT).show()}
-        if(!PhoneEngine.exact(this))add(d,label("Sin este permiso Android puede retrasar el aviso al apagar la pantalla.",11f,muted),2)
-        setting(d,"Exportar registros","CSV  ›"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="text/csv";putExtra(Intent.EXTRA_TITLE,"Digi_historial.csv")},81)}
-        setting(d,"Diario de hallazgos","›"){page=1;showingDiary=true;render()}
-        add(body,label("Digi 0.5 beta · Todo se guarda localmente",11f,muted).apply{gravity=Gravity.CENTER},20)
+    private fun populateChat(){
+        if(!::chatLog.isInitialized)return
+        val rows=LocalBrain.store(this).rows("chat",24)
+        val signature=rows.joinToString("|"){it.toString()}
+        if(signature==lastChatSnapshot&&chatLog.childCount>0)return
+        lastChatSnapshot=signature;chatLog.removeAllViews()
+        if(rows.isEmpty())chatLog.addText("Escribe un mensaje a Digi.",14f,secondary)
+        rows.forEach{j->val role=j.optString("role");chatLog.addText(role+"\n"+j.optString("text"),14f,if(role=="Tú")ink else accent)}
     }
-    private fun requestNotification(){
-        if(prefs.getBoolean("notifications",true)&&Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED&&!prefs.getBoolean("asked_notifications",false)){
-            prefs.edit().putBoolean("asked_notifications",true).apply();requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),91)
+    private fun noticeResult(error:String?){
+        if(isDestroyed)return
+        Toast.makeText(this,error?:"Operación terminada",Toast.LENGTH_LONG).show()
+        if(tab==2)refreshBrain()
+    }
+    private fun brain(){
+        val store=LocalBrain.store(this)
+        val model=section(root);model.addText("Cerebro local",21f,ink,true)
+        brainStatus=model.addText("",14f,secondary)
+        model.addButton("Descargar Gemma 4 E2B (2,58 GB)",true){
+            AlertDialog.Builder(this).setTitle("Descargar el modelo")
+                .setMessage("Gemma 4 E2B IT, licencia Apache 2.0. Recomendamos Wi-Fi y al menos 8 GB de RAM según la configuración de referencia de Google. Android gestionará la descarga aun con pantalla apagada. Puede consumir datos móviles; recomendamos Wi-Fi. El archivo se verifica antes de seleccionar el nuevo modelo.")
+                .setNegativeButton("Cancelar",null).setPositiveButton("Descargar"){_,_->
+                    if(!LocalBrain.download(this,::noticeResult))Toast.makeText(this,"Cerebro ocupado",Toast.LENGTH_SHORT).show()
+                }.show()
         }
+        model.addButton("Importar modelo .litertlm"){if(LocalBrain.isBusy()){Toast.makeText(this,"Cerebro ocupado",Toast.LENGTH_SHORT).show();return@addButton}
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE)},62)}
+        val gpu=Switch(this).apply{text="Usar GPU (experimental)";setTextColor(ink);isChecked=store.flag("gpu")
+            setOnCheckedChangeListener{v,on->if(!LocalBrain.changeBackend(this@PhoneActivity,on)){v.setOnCheckedChangeListener(null);v.isChecked=!on;Toast.makeText(this@PhoneActivity,"Cerebro ocupado; vuelve a abrir esta pantalla",Toast.LENGTH_SHORT).show()}}}
+        model.addView(gpu)
+        model.addButton("Cancelar descarga de Gemma"){if(!LocalBrain.cancelDownload(this))Toast.makeText(this,"No hay descarga en curso",Toast.LENGTH_SHORT).show();refreshBrain()}
+        model.addButton("Detener procesamiento cognitivo"){LocalBrain.enable(this,false);render()}
+        val instincts=section(root);instincts.addText("Instintos",18f,ink,true)
+        val auto=Switch(this).apply{text="Iniciativa autónoma";setTextColor(ink);isChecked=store.flag("enabled");setOnCheckedChangeListener{_,on->LocalBrain.enable(this@PhoneActivity,on)}}
+        instincts.addView(auto)
+        val bgMode=Switch(this).apply{text="Actividad con pantalla apagada";setTextColor(ink);isChecked=store.flag("background",true)
+            setOnCheckedChangeListener{_,on->store.flag("background",on,true);refreshBrain()}}
+        instincts.addView(bgMode)
+        instincts.addText("Inicia el servicio de Digi y habilita iniciativa autónoma. Con la pantalla apagada se permite explorar y descansar; no se envían invitaciones sociales nuevas. Mantener el procesador activo puede gastar batería; se respeta ahorro de energía y temperatura.",13f,secondary)
+        instincts.addButton("Iniciar servicio en segundo plano"){
+            store.flag("background",true,true);LocalBrain.enable(this,true);bgMode.isChecked=true;auto.isChecked=true
+            if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),51)
+            else launchDigi()
+        }
+        instincts.addButton("Detener servicio de Digi"){stopService(Intent(this,FloatingDigiService::class.java));LocalBrain.enable(this,false);render()}
+        instincts.addText("Digi activo: ensaya un ciclo como máximo cada 3 minutos, con descanso por la noche o batería baja. Las pruebas de laboratorio no ejecutan código generado.",13f,secondary)
+        val soc=Switch(this).apply{text="Iniciativas sociales";setTextColor(ink);isChecked=store.flag("social");setOnCheckedChangeListener{_,on->LocalBrain.social(this@PhoneActivity,on)}}
+        instincts.addView(soc)
+        instincts.addButton("Ejecutar un ciclo de prueba"){
+            val r=DeviceResources.read(this)
+            if(!LocalBrain.tick(this,true,r.battery,r.charging,force=true))Toast.makeText(this,"Activa iniciativa, despierta a Digi o espera a que termine el trabajo.",Toast.LENGTH_LONG).show()
+        }
+        instincts.addButton("Dormir ahora"){if(!LocalBrain.manualSleep(this,::noticeResult))Toast.makeText(this,"Cerebro ocupado",Toast.LENGTH_SHORT).show()}
+        instincts.addButton("Despertar"){LocalBrain.wake(this);refreshBrain()}
+        val learning=section(root);learning.addText("Aprendizaje durante el descanso",18f,ink,true)
+        learning.addText("TinyStories 15M incluido: explorador neuronal entrenable (MIT). Gemma conversa y razona; el adaptador modifica los pesos de salida del explorador, no los de Gemma.",13f,secondary)
+        val train=Switch(this).apply{text="Explorador y autoentrenamiento local";setTextColor(ink);isChecked=store.flag("learning",true)
+            setOnCheckedChangeListener{_,on->store.flag("learning",on,true);refreshBrain()}}
+        learning.addView(train)
+        brainLearning=learning.addText("",14f,secondary)
+        learning.addText("Solo aprende de procedimientos comprobados, nunca de conversaciones privadas. Actualiza durante el descanso al cargar, con batería ≥30%, temperatura normal y memoria suficiente. El dispositivo conserva la versión anterior si la evaluación falla.",13f,secondary)
+        learning.addButton("Explorar en laboratorio (sin Gemma)"){if(!LocalBrain.labExperiment(this,::noticeResult))Toast.makeText(this,"Despierta a Digi, habilita aprendizaje o espera.",Toast.LENGTH_SHORT).show()}
+        learning.addButton("Restaurar pesos anteriores"){if(LocalBrain.rollbackLearning(this))refreshBrain() else Toast.makeText(this,"Sin checkpoint anterior o cerebro ocupado.",Toast.LENGTH_SHORT).show()}
+        val web=section(root);web.addText("Exploración de internet",18f,ink,true)
+        val webSwitch=Switch(this).apply{text="Proponer investigaciones públicas";setTextColor(ink);isChecked=store.flag("suggest_web");setOnCheckedChangeListener{_,on->store.flag("suggest_web",on,true)}}
+        web.addView(webSwitch);web.addText("Digi propone consultas por iniciativa propia. Solo se envían a Wikipedia si autorizas el texto exacto; no salen conversaciones ni recuerdos.",13f,secondary)
+        brainWeb=web.addText("",14f,secondary)
+        web.addButton("Proponer investigación"){if(!LocalBrain.webProposal(this,::noticeResult))Toast.makeText(this,"Cerebro ocupado o sin modelo",Toast.LENGTH_SHORT).show()}
+        web.addButton("Autorizar consulta"){
+            val query=LocalBrain.store(this).text("web_query")
+            if(query.isBlank()){Toast.makeText(this,"No hay una consulta pendiente",Toast.LENGTH_SHORT).show();return@addButton}
+            AlertDialog.Builder(this).setTitle("Autorizar búsqueda pública").setMessage("Se enviará a es.wikipedia.org únicamente: "+query)
+               .setNegativeButton("Cancelar",null).setPositiveButton("Buscar"){_,_->if(!LocalBrain.approveWeb(this,query,::noticeResult))Toast.makeText(this,"Cerebro ocupado",Toast.LENGTH_SHORT).show()}.show()
+        }
+        web.addButton("Descartar consulta"){LocalBrain.dismissWeb(this);refreshBrain()}
+        val social=section(root);social.addText("Iniciativa de Digi",18f,ink,true)
+        brainInvite=social.addText("",14f,secondary)
+        social.addButton("Aceptar y conversar"){if(LocalBrain.resolveInvitation(this,true)){tab=1;render()}else Toast.makeText(this,"Sin iniciativa disponible o cerebro ocupado",Toast.LENGTH_SHORT).show()}
+        social.addButton("Posponer"){if(LocalBrain.resolveInvitation(this,false))refreshBrain()}
+        val skill=section(root);skill.addText("Habilidades adquiridas",18f,ink,true)
+        brainSkills=skill.addText("",13f,secondary)
+        skill.addButton("Probar habilidad adquirida"){
+            val recipes=LocalBrain.store(this).recipes()
+            if(recipes.isEmpty()){Toast.makeText(this,"Aún no hay una habilidad validada",Toast.LENGTH_SHORT).show();return@addButton}
+            AlertDialog.Builder(this).setTitle("Elegir procedimiento").setItems(recipes.map{it.id}.toTypedArray()){_,i->
+                val e=EditText(this).apply{hint="Elementos separados por comas"}
+                AlertDialog.Builder(this).setTitle("Probar receta").setView(e).setNegativeButton("Cancelar",null)
+                    .setPositiveButton("Ejecutar"){_,_->val input=e.text.toString().take(1500).split(',').take(100).map{it.take(500)}
+                        val output=RecipeLab.apply(recipes[i].steps,input)
+                        LocalBrain.store(this).diary("Reutilización","${recipes[i].challenge}: ${input.size} entradas → ${output.size} resultados")
+                        AlertDialog.Builder(this).setTitle("Salida comprobable").setMessage(output.joinToString(", ")).setPositiveButton("Cerrar",null).show()
+                    }.show()
+            }.show()
+        }
+        val diary=section(root);diary.addText("Diario y experiencias",18f,ink,true)
+        brainDiary=diary.addText("",13f,secondary)
+        refreshBrain()
     }
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
-        if(requestCode==81&&resultCode==RESULT_OK){
-            val uri=data?.data?:return;val snapshot=combined()
-            runCatching{contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use{out->
-                out.appendLine("id,fecha,origen,fase,estado,minutos_planificados,minutos_activos,trabajo,concentracion,puede_continuar,actividad")
-                snapshot.forEach{r->out.appendLine(listOf(r.id,r.localDate,r.origin,r.phase,r.status,r.plannedMs/60000.0,r.activeMs/60000.0,r.evaluation?.worked?:"",r.evaluation?.score?:"",r.evaluation?.canContinue?:"",r.activity?:"").joinToString(","))}
-            }?:error("No se pudo abrir el archivo")}.onSuccess{Toast.makeText(this,"Registros exportados.",Toast.LENGTH_SHORT).show()}.onFailure{Toast.makeText(this,"No se pudieron exportar los registros.",Toast.LENGTH_LONG).show()}
+        if(requestCode==62&&resultCode==RESULT_OK)data?.data?.let{uri->
+            if(!LocalBrain.import(this,uri,::noticeResult))Toast.makeText(this,"Cerebro ocupado",Toast.LENGTH_SHORT).show()
         }
     }
-    override fun onBackPressed(){if(showingDiary){showingDiary=false;render()}else if(page!=0){page=0;render()}else super.onBackPressed()}
-}
-private class PhoneChart(context:android.content.Context,private val values:List<Double>,private val color:Int,private val maximum:Double,private val ticks:List<String>,description:String):View(context){
-    private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
-    init{contentDescription="$description: "+values.joinToString(", "){String.format(Locale.ROOT,"%.1f",it)}}
-    override fun onDraw(c:Canvas){
-        super.onDraw(c);if(values.isEmpty())return
-        val d=resources.displayMetrics.density;val bottom=height-19*d;val top=8*d;val spacing=width/values.size.toFloat()
-        paint.color=0xff30443f.toInt();c.drawLine(0f,bottom,width.toFloat(),bottom,paint)
-        val peak=values.maxOrNull()?:0.0
-        values.forEachIndexed{i,v->if(v>0){paint.color=if(v==peak)color else 0xff658678.toInt();c.drawRoundRect(i*spacing+spacing*.16f,bottom-(bottom-top)*(v/maximum).coerceIn(0.0,1.0).toFloat(),(i+1)*spacing-spacing*.16f,bottom,3*d,3*d,paint)}}
-        paint.color=0xffa4b6ac.toInt();paint.textSize=10*d;paint.textAlign=Paint.Align.CENTER
-        ticks.forEachIndexed{i,v->val x=if(ticks.size==1)width/2f else 12*d+i*(width-24*d)/(ticks.size-1);c.drawText(v,x,height-3*d,paint)}
+    private fun refreshBrain(){
+        if(!::brainStatus.isInitialized)return
+        val s=LocalBrain.store(this)
+        brainStatus.text=listOf(if(LocalBrain.hasModel(this))"Modelo: "+s.text("model_name","Importado")+" · "+(LocalBrain.modelSize(this)/1_000_000)+" MB" else "Sin modelo instalado",
+            LocalBrain.status,LocalBrain.progress,LocalBrain.downloadStatus,"Instinto: "+LocalBrain.instinct+" · "+LocalBrain.phase,
+            "Intentos del objetivo: "+s.number("attempts")+" · Habilidades/mejoras validadas: "+s.number("unlocks")).filter{it.isNotBlank()}.joinToString("\n")
+        if(::brainLearning.isInitialized)brainLearning.text="Adaptador: revisión "+AndroidLearning.version(s)+" · Experiencias verificadas: "+s.recipes().size+
+            "\n"+s.text("learn_status","Aún no entrenado")
+        brainInvite.text=s.text("invite").ifBlank{"Sin invitación pendiente."}
+        brainWeb.text=s.text("web_query").ifBlank{"Sin consulta propuesta."}+"\n"+s.text("web_goal")
+        brainSkills.text=s.recipes().joinToString("\n\n"){it.challenge+" · "+it.steps.joinToString(" → ")+" · "+RecipeLab.verify(it).let{v->"${v.passed}/${v.total} pruebas"}}.ifBlank{"Explora para desbloquear procedimientos comprobados."}
+        brainDiary.text=s.rows("diary",20).asReversed().joinToString("\n\n"){it.optString("kind")+" · "+it.optString("text")}.ifBlank{"Aún no hay experiencias registradas."}
+    }
+    private fun diagnostic(){
+        val s=section(root);s.addText("Estado del agente",18f,ink,true)
+        diagnostics=s.addText("",14f,secondary)
+        s.addButton("Actualizar ahora"){refreshStatus()}
+        val h=section(root);h.addText("Historial local",18f,ink,true)
+        history=h.addText("",13f,secondary)
+        h.addButton("Limpiar historial"){AlertDialog.Builder(this).setTitle("¿Limpiar diagnóstico?")
+            .setMessage("Se conservarán identidad y recuerdos de zonas evitadas.").setNegativeButton("Cancelar",null)
+            .setPositiveButton("Limpiar"){_,_->DigiMemory.clearHistory(this);refreshStatus()}.show()}
+    }
+    private fun refreshStatus(){
+        LocalBrain.refreshDownload(this)
+        when(tab){
+            0->{if(!::status.isInitialized)return
+                status.text=if(FloatingDigiService.running)"Activo · personaje flotante" else "Detenido"
+                start.text=if(FloatingDigiService.running)"Detener Digi" else if(!Settings.canDrawOverlays(this))"Autorizar ventana flotante" else "Activar Digi"
+                usageStatus.text=when{DigiUsage.optedIn(this)->"Activo · registro local limitado a 30 días";!DigiUsage.allowed(this)->"Permiso no concedido. Digi puede funcionar sin él.";else->"Desactivado"}
+            }
+            1->populateChat()
+            2->refreshBrain()
+            3->{if(!::diagnostics.isInitialized)return
+                val id=DigiMemory.identity(this);val r=DeviceResources.read(this);val trace=FloatingDigiService.lastDecision
+                val now=SystemClock.elapsedRealtime();val last=FloatingDigiService.lastInteraction
+                fun mb(n:Long)=n/1048576
+                diagnostics.text=listOf(
+                    "Identidad: ${id.name}\n${id.id}",
+                    "Modelo local: "+(if(LocalBrain.hasModel(this)) "Disponible · ${LocalBrain.modelSize(this)/1_000_000} MB" else "No instalado"),
+                    "Nacimiento del registro: ${DateFormat.getDateTimeInstance().format(Date(id.born))}",
+                    "Cuerpo: ${FloatingDigiService.bodyState}",
+                    "Habilidades disponibles: ${DigiMemory.skillIds(this).joinToString(", ").ifBlank{"Activa Digi para cargar el catálogo"}}",
+                    "Objetivo: ${trace?.goal?:"Sin decisión"}",
+                    "Acción: ${trace?.action?:"—"} · ${trace?.result?.outcome?:"—"}",
+                    "Hora: ${DateFormat.getDateTimeInstance().format(Date())}",
+                    "Último contacto con Digi: ${if(last>0)formatTime((now-last).coerceAtLeast(0))+" atrás" else "Sin datos"}",
+                    "Aplicación observada: ${if(DigiUsage.optedIn(this)) FloatingDigiService.foregroundApp?.let{DigiUsage.label(this,it)}?:"Sin dato" else "Permiso no concedido o desactivado"}",
+                    "Batería: ${r.battery?.let{"$it%"}?:"Sin dato"} · ${r.charging?.let{if(it)"cargando" else "sin carga"}?:"estado desconocido"}",
+                    "RAM del sistema: ${mb(r.ramAvailable)} / ${mb(r.ramTotal)} MB disponibles",
+                    "Heap Java/Kotlin de Digi: ${mb(r.heapUsed)} MB (no RAM total del proceso)",
+                    "Almacenamiento libre: ${mb(r.diskAvailable)} MB"
+                ).joinToString("\n\n")
+                history.text=DigiMemory.history(this).take(20).joinToString("\n\n").ifBlank{"Sin eventos todavía. Activa Digi para probarlo."}
+            }
+        }
     }
 }

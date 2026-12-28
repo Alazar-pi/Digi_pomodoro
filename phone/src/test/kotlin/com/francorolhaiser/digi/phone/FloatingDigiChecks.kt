@@ -1,72 +1,68 @@
 package com.francorolhaiser.digi.phone
 
-fun main(){
-    repeat(20){seed->
-        val m=FloatingDigiModel(seed)
-        var walked=false;var slept=false;var attention=false;var pranked=false;var played=false
-        repeat(12000){
-            m.step(.1f,true)
-            check(m.x in 0f..1f&&m.y in 0f..1f)
-            walked=walked||m.walking
-            played=played||m.mood==FloatingDigiModel.Mood.PLAY
-            slept=slept||m.mood==FloatingDigiModel.Mood.SLEEP
-            attention=attention||m.mood==FloatingDigiModel.Mood.ATTENTION
-            if(m.mood==FloatingDigiModel.Mood.MISCHIEF&&!pranked){
-                pranked=true
-                check(m.patsLeft==2);check(!m.grab(.2f))
-                m.pat();check(m.patsLeft==1);check(!m.grab(.4f))
-                check(m.grab(.8f));check(m.mood==FloatingDigiModel.Mood.DRAG)
-                m.moveTo(-10f,5f);check(m.x==0f&&m.y==1f)
-                m.release();check(m.mood==FloatingDigiModel.Mood.JOY)
+import com.francorolhaiser.digi.phone.agent.*
+import com.francorolhaiser.digi.phone.body.FloatingDigiModel
+import com.francorolhaiser.digi.phone.brain.RulePolicy
+import com.francorolhaiser.digi.phone.skills.*
+import com.francorolhaiser.digi.phone.communication.*
+
+fun main(){runAgentChecks()}
+fun runAgentChecks(){
+    fun checkNamed(label:String,action:()->Unit){action();println("OK: $label")}
+    fun obs(m:FloatingDigiModel,event:Event=Event.READY)=Observation(event,0L,m.mood.name,m.readyForDecision,m.attentionDue,m.restDue,m.playDue)
+    checkNamed("20 vidas simuladas, movimiento acotado, reposo, juego y atención mediante el núcleo"){
+        repeat(20){seed->
+            val m=FloatingDigiModel(seed);val traces=mutableListOf<Trace>()
+            val c=AgentCore(RulePolicy(),bodyRegistry(m),object:TraceSink{override fun record(trace:Trace){traces+=trace}})
+            var walked=false;var slept=false;var attention=false;var played=false
+            repeat(12000){
+                val before=m.walking;m.step(.1f,false)
+                if(before&&!m.walking)c.finish(Outcome.SUCCESS,"movimiento finalizado")
+                if(m.readyForDecision)c.dispatch(obs(m))
+                check(m.x in 0f..1f&&m.y in 0f..1f)
+                walked=walked||m.walking;slept=slept||m.mood==FloatingDigiModel.Mood.SLEEP
+                attention=attention||m.mood==FloatingDigiModel.Mood.ATTENTION;played=played||m.mood==FloatingDigiModel.Mood.PLAY
             }
-        }
-        check(walked&&slept&&attention&&pranked&&played)
-    }
-    val m=FloatingDigiModel(7)
-    repeat(10000){m.step(.1f,false);check(m.mood!=FloatingDigiModel.Mood.MISCHIEF)}
-    val k=FloatingDigiModel(3)
-    repeat(5000){
-        k.step(.1f,true)
-        if(k.mood==FloatingDigiModel.Mood.MISCHIEF){
-            k.step(.1f,false);check(k.mood!=FloatingDigiModel.Mood.MISCHIEF)
+            check(walked&&slept&&attention&&played);check(traces.any{it.result.outcome==Outcome.SUCCESS})
         }
     }
-    repeat(20){seed->
-        val p=FloatingDigiModel(seed)
-        p.pat();check(p.mood==FloatingDigiModel.Mood.JOY)
-        var taps=1
-        while(!p.upset&&taps<12){p.pat();taps++}
-        check(p.mood==FloatingDigiModel.Mood.ANNOYED&&taps in 5..8)
-        var ran=false;var hid=false
-        repeat(450){
-            p.step(.1f,true)
-            if(p.fleeing&&p.upset)ran=true
-            if(p.hiding)hid=true
+    checkNamed("toque, objetivo, habilidad y resultado; rechazo de herramienta desconocida; pausa"){
+        val m=FloatingDigiModel(3);val logs=mutableListOf<Trace>()
+        val c=AgentCore(RulePolicy(),bodyRegistry(m),object:TraceSink{override fun record(trace:Trace){logs+=trace}})
+        val r=c.dispatch(obs(m,Event.TOUCH));check(r?.result?.outcome==Outcome.SUCCESS&&m.mood==FloatingDigiModel.Mood.JOY)
+        c.replacePolicy(Policy{Decision("test","unknown")});check(c.dispatch(obs(m))?.result?.outcome==Outcome.REJECTED)
+        c.pause();check(c.dispatch(obs(m))==null);c.resume();check(c.dispatch(obs(m).copy(interactive=false))==null)
+        c.replacePolicy(RulePolicy());check(c.dispatch(obs(m,Event.TOUCH))?.action=="pat")
+    }
+    checkNamed("movimiento en curso bloquea decisiones; toque cancela y recupera el control"){
+        val m=FloatingDigiModel(3);repeat(50){m.step(.1f,false)}
+        val c=AgentCore(Policy{Decision("explorar","explore")},bodyRegistry(m),object:TraceSink{override fun record(trace:Trace){}})
+        check(c.dispatch(obs(m))?.result?.outcome==Outcome.ACCEPTED);check(c.dispatch(obs(m))==null)
+        check(c.finish(Outcome.CANCELLED,"cancelar")?.result?.outcome==Outcome.CANCELLED)
+        c.replacePolicy(RulePolicy());check(c.dispatch(obs(m,Event.TOUCH))?.result?.outcome==Outcome.SUCCESS)
+    }
+    checkNamed("sobrecarga táctil, huida, escondite temporal y recuperación"){
+        repeat(20){seed->
+            val m=FloatingDigiModel(seed);var taps=0
+            while(!m.upset&&taps<12){m.pat();taps++};check(m.upset&&taps in 5..8)
+            var hid=false;repeat(450){m.step(.1f,false);hid=hid||m.hiding}
+            check(hid&&!m.upset);m.pat();check(m.mood==FloatingDigiModel.Mood.JOY)
         }
-        check(ran&&hid&&!p.upset)
-        p.pat();check(p.mood==FloatingDigiModel.Mood.JOY)
-        val calm=FloatingDigiModel(seed)
-        repeat(12){calm.pat();check(!calm.upset);repeat(25){calm.step(.1f,false)}}
     }
-    val learned=FloatingDigiModel(12)
-    repeat(12){
-        learned.moveTo(.85f,.83f);check(learned.grab(1f));learned.moveTo(.3f,.2f)
-        learned.recordDisplacement(.85f,.83f);learned.release()
+    checkNamed("memoria espacial aprendida y restaurada; posturas manuales"){
+        val m=FloatingDigiModel(12)
+        repeat(10){m.moveTo(.85f,.83f);check(m.grab(1f));m.moveTo(.3f,.2f);m.recordDisplacement(.85f,.83f);m.release()}
+        check(m.avoidanceAt(.85f,.83f)>m.avoidanceAt(.3f,.2f))
+        val target=m.safeDestination(.85f,.83f);check(m.avoidanceAt(target.first,target.second)<m.avoidanceAt(.85f,.83f))
+        check(FloatingDigiModel(12,m.avoidanceSnapshot()).avoidanceAt(.85f,.83f)==m.avoidanceAt(.85f,.83f))
+        m.cycleManualPose();check(m.manualPose==FloatingDigiModel.Pose.SIT)
+        val x=m.x;repeat(1000){m.step(.1f,false)};check(m.x==x&&m.mood==FloatingDigiModel.Mood.SIT&&!m.readyForDecision)
+        m.cycleManualPose();check(m.manualPose==FloatingDigiModel.Pose.LIE);m.cycleManualPose();check(m.manualPose==FloatingDigiModel.Pose.AUTO)
     }
-    check(learned.avoidanceAt(.85f,.83f)>learned.avoidanceAt(.3f,.2f))
-    val target=learned.safeDestination(.85f,.83f)
-    check(learned.avoidanceAt(target.first,target.second)<learned.avoidanceAt(.85f,.83f))
-    check(FloatingDigiModel(12,learned.avoidanceSnapshot()).avoidanceAt(.85f,.83f)==learned.avoidanceAt(.85f,.83f))
-    learned.cycleManualPose();check(learned.manualPose==FloatingDigiModel.Pose.SIT)
-    val sitX=learned.x;val sitY=learned.y
-    repeat(1000){learned.step(.1f,true)}
-    check(learned.x==sitX&&learned.y==sitY&&learned.mood==FloatingDigiModel.Mood.SIT&&!learned.canRealPrank)
-    learned.cycleManualPose();check(learned.mood==FloatingDigiModel.Mood.LIE)
-    learned.cycleManualPose();check(learned.manualPose==FloatingDigiModel.Pose.AUTO)
-    val prank=FloatingDigiModel(5);check(prank.canRealPrank);prank.realPrankSucceeded()
-    check(prank.mood==FloatingDigiModel.Mood.LAUGH)
-    repeat(16){prank.step(.1f,true)}
-    check(prank.fleeing);val before=prank.x;repeat(5){prank.step(.1f,true)}
-    check(prank.x!=before)
-    println("PASSED: 20 floating pet lives; bounded movement, sleep, attention, prank, drag escape, play, tolerance, retreat and recovery; displacement avoidance, restored learning, manual poses, laugh and flee")
+    checkNamed("canal de prueba, límites y sustitución del proveedor"){
+        val channel=MessageChannel(TestResponder());check(channel.send(" ")==null)
+        check(channel.send("hola")?.text?.contains("prueba")==true)
+        val alt=MessageChannel(MessageResponder{Message(it.text,false)})
+        check(alt.send("x".repeat(600))?.text?.length==500)
+    }
 }
