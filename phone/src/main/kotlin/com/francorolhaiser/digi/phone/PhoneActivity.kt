@@ -1,6 +1,7 @@
 package com.francorolhaiser.digi.phone
 
 import android.Manifest
+import com.francorolhaiser.digi.phone.brain.TrainWeights
 import com.francorolhaiser.digi.phone.brain.Qwen
 import android.app.Activity
 import android.app.AlertDialog
@@ -262,13 +263,17 @@ class PhoneActivity:Activity(){
         instincts.addButton("Dormir ahora"){if(!LocalBrain.manualSleep(this,::noticeResult))Toast.makeText(this,"Cerebro ocupado",Toast.LENGTH_SHORT).show()}
         instincts.addButton("Despertar"){LocalBrain.wake(this);refreshBrain()}
         val learning=section(root);learning.addText("Aprendizaje durante el descanso",18f,ink,true)
-        learning.addText("TinyStories 15M incluido: explorador neuronal entrenable (MIT). Gemma conversa y razona; el adaptador modifica los pesos de salida del explorador, no los de Gemma.",13f,secondary)
-        val train=Switch(this).apply{text="Explorador y autoentrenamiento local";setTextColor(ink);isChecked=store.flag("learning",true)
+        learning.addText("Qwen3 LoRA experimental · ARM64. Entrena la selección de herramientas sobre pasos verificados. Usa pesos SafeTensors independientes de Qwen LiteRT. No entrena el chat.",13f,secondary)
+        learning.addButton("Descargar pesos de entrenamiento · 1,50 GB"){
+            AlertDialog.Builder(this).setTitle("Qwen3 para entrenamiento").setMessage("Descarga adicional. Puede usar datos móviles. Se recomienda Wi-Fi. Para aplicar el adaptador a las prácticas instala también Qwen3 de 614 MB.")
+                .setNegativeButton("Cancelar",null).setPositiveButton("Descargar"){_,_->LocalBrain.fetchTrainWeights(this)}.show()
+        }
+        learning.addButton("Cancelar descarga de pesos"){LocalBrain.cancelTrainWeights(this)}
+        val train=Switch(this).apply{text="Autoentrenamiento de Qwen";setTextColor(ink);isChecked=store.flag("learning",true)
             setOnCheckedChangeListener{_,on->store.flag("learning",on,true);refreshBrain()}}
         learning.addView(train)
         brainLearning=learning.addText("",14f,secondary)
-        learning.addText("Solo aprende de procedimientos comprobados, nunca de conversaciones privadas. Actualiza durante el descanso al cargar, con batería ≥30%, temperatura normal y memoria suficiente. El dispositivo conserva la versión anterior si la evaluación falla.",13f,secondary)
-        learning.addButton("Explorar en laboratorio (sin Gemma)"){if(!LocalBrain.labExperiment(this,::noticeResult))Toast.makeText(this,"Despierta a Digi, habilita aprendizaje o espera.",Toast.LENGTH_SHORT).show()}
+        learning.addText("Solo aprende de procedimientos comprobados, nunca de conversaciones privadas. Actualiza durante el descanso al cargar, con batería ≥30%, temperatura normal y más de 3,9 GB de RAM disponible. El dispositivo conserva la versión anterior si la evaluación falla.",13f,secondary)
         learning.addButton("Restaurar pesos anteriores"){if(LocalBrain.rollbackLearning(this))refreshBrain() else Toast.makeText(this,"Sin checkpoint anterior o cerebro ocupado.",Toast.LENGTH_SHORT).show()}
         val web=section(root);web.addText("Exploración de internet",18f,ink,true)
         val webSwitch=Switch(this).apply{text="Proponer investigaciones públicas";setTextColor(ink);isChecked=store.flag("suggest_web");setOnCheckedChangeListener{_,on->store.flag("suggest_web",on,true)}}
@@ -318,8 +323,8 @@ class PhoneActivity:Activity(){
         brainStatus.text=listOf(if(LocalBrain.hasModel(this))"Modelo: "+s.text("model_name","Importado")+" · "+(LocalBrain.modelSize(this)/1_000_000)+" MB" else "Sin modelo instalado",
             LocalBrain.status,LocalBrain.progress,LocalBrain.downloadStatus,"Instinto: "+LocalBrain.instinct+" · "+LocalBrain.phase,
             "Intentos del objetivo: "+s.number("attempts")+" · Habilidades/mejoras validadas: "+s.number("unlocks")).filter{it.isNotBlank()}.joinToString("\n")
-        if(::brainLearning.isInitialized)brainLearning.text="Adaptador: revisión "+AndroidLearning.version(s)+" · Experiencias verificadas: "+s.recipes().size+
-            "\n"+s.text("learn_status","Aún no entrenado")
+        if(::brainLearning.isInitialized)brainLearning.text=(if(TrainWeights.ready(this))"Pesos verificados" else LocalBrain.trainStatus.ifBlank{TrainWeights.message(this).ifBlank{"Faltan pesos"}})+"\nQwen LoRA · revisión "+AndroidLearning.version(s)+" · Experiencias verificadas: "+AndroidLearning.samples(s).size+
+            "\n"+s.text("q_status","Aún no entrenado")
         brainInvite.text=s.text("invite").ifBlank{"Sin invitación pendiente."}
         brainWeb.text=s.text("web_query").ifBlank{"Sin consulta propuesta."}+"\n"+s.text("web_goal")
         brainSkills.text=s.recipes().joinToString("\n\n"){it.challenge+" · "+it.steps.joinToString(" → ")+" · "+RecipeLab.verify(it).let{v->"${v.passed}/${v.total} pruebas"}}.ifBlank{"Explora para desbloquear procedimientos comprobados."}

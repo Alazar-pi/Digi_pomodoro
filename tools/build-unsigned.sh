@@ -9,7 +9,7 @@ bt="$sdk/build-tools/35.0.0"
 android="$sdk/platforms/android-35/android.jar"
 test -f "$android"
 test -x "$bt/aapt2"
-DIGI_TEST_QWEN=1 bash tools/qwen.sh
+bash tools/qwen.sh
 ./gradlew --version >/dev/null
 gradlelib=$(find "${GRADLE_USER_HOME:-$HOME/.gradle}/wrapper/dists" -type d -path '*/gradle-8.9/lib' | head -1)
 test -f "$gradlelib/kotlin-compiler-embeddable-1.9.23.jar"
@@ -47,15 +47,17 @@ t.write(sys.argv[1],encoding='utf-8',xml_declaration=True)
 PY
 version_code=$(sed -n 's/^[[:space:]]*versionCode = \([0-9]*\).*/\1/p' phone/build.gradle.kts | head -1)
 version_name=$(sed -n 's/^[[:space:]]*versionName = "\([^"]*\)".*/\1/p' phone/build.gradle.kts | head -1)
+mkdir -p "$out/assets"
+cp -R phone/src/main/assets/{digi,qwen} "$out/assets/"
 "$bt/aapt2" compile --dir phone/src/main/res -o "$out/resources.zip"
-"$bt/aapt2" link -I "$android" --manifest "$out/AndroidManifest.xml" --min-sdk-version 28 --target-sdk-version 34 --version-code "$version_code" --version-name "$version_name" --custom-package com.francorolhaiser.digi.phone --java "$out/gen" -A phone/src/main/assets -o "$out/base.apk" "$out/resources.zip"
+"$bt/aapt2" link -I "$android" --manifest "$out/AndroidManifest.xml" --min-sdk-version 28 --target-sdk-version 34 --version-code "$version_code" --version-name "$version_name" --custom-package com.francorolhaiser.digi.phone --java "$out/gen" -A "$out/assets" -o "$out/base.apk" "$out/resources.zip"
 mapfile -t java_sources < <(find "$out/gen" -name '*.java')
 javac -source 8 -target 8 -classpath "$android" -d "$out/classes" "${java_sources[@]}"
-mapfile -t kotlin_sources < <(find phone/src/main/kotlin -name '*.kt' | sort)
+mapfile -t kotlin_sources < <(find phone/src/main/kotlin -name '*.kt' ! -name 'TrainableExplorer.kt' | sort)
 java -Xmx3g -cp "$gradlelib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -Xskip-metadata-version-check -Xskip-prerelease-check -Xallow-unstable-dependencies -no-stdlib -no-reflect -jvm-target 1.8 -classpath "$android:$out/classes:$classpath" -d "$out/classes" "${kotlin_sources[@]}"
 jar cf "$out/app.jar" -C "$out/classes" .
 java -Xmx3g -cp "$out/deps/r8.jar" com.android.tools.r8.D8 --min-api 28 --lib "$android" --output "$out/dex" "$out/app.jar" "${jars[@]}"
-# Independent tests with the same compiler and actual TinyStories weights.
+# Independent checks for cognition and tool sequences.
 java -Xmx3g -cp "$gradlelib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -Xskip-metadata-version-check -no-stdlib -no-reflect -classpath "$out/deps/kotlin-stdlib.jar" -d "$out/checks" \
   phone/src/main/kotlin/com/francorolhaiser/digi/phone/brain/CognitiveProtocol.kt \
   phone/src/test/kotlin/com/francorolhaiser/digi/phone/CognitionChecks.kt

@@ -115,3 +115,9 @@ internal open class Transfer(val label:String,val key:String,val url:String,val 
         }finally{if(lock.isHeld)lock.release()}
     }
 }
+
+internal object TrainWeights:Transfer("Qwen3 LoRA","digi_qwen_train_v1",
+    "https://huggingface.co/Qwen/Qwen3-0.6B/resolve/main/model.safetensors",1503300328L,
+    "f47f71177f32bcd101b7573ec9171e6a57f4f4d31148d38e382306f42996874b","qwen-train.part","model.safetensors"){
+    fun ready(c:Context)=selected(c)&&externalModel(c)?.length()==size
+}
