@@ -106,7 +106,6 @@ internal object LocalBrain {
     fun cancelQwen(c:Context){Qwen.cancel(c);qStatus=Qwen.message(c)}
     @Volatile var trainStatus="";private set
     private val trainChecking=AtomicBoolean(false)
-    private val downloader=Executors.newSingleThreadExecutor()
     fun fetchTrainWeights(c:Context){
         val ctx=c.applicationContext
         downloader.execute{trainStatus=runCatching{if(!TrainWeights.ready(ctx))TrainWeights.start(ctx);TrainWeights.message(ctx)}.getOrElse{it.message?:"No se pudo descargar"}}
