@@ -1,6 +1,7 @@
 package com.francorolhaiser.digi.phone
 
 import android.Manifest
+import com.francorolhaiser.digi.phone.brain.Style
 import com.francorolhaiser.digi.phone.brain.TrainWeights
 import com.francorolhaiser.digi.phone.brain.Qwen
 import android.app.Activity
@@ -176,7 +177,7 @@ class PhoneActivity:Activity(){
     }
     private fun chat(){
         root.addText("Conversación local",21f,ink,true)
-        root.addText("El cerebro responde en el dispositivo. La conversación principal está en la viñeta (doble toque). Aquí puedes consultar y conversar si la ventana no está disponible.",13f,secondary)
+        root.addText("El cerebro responde en el dispositivo. La conversación principal está en la viñeta (doble toque). Toca una respuesta para aprobarla o corregirla si activaste Personalidad en Cerebro.",13f,secondary)
         chatLog=section(root);lastChatSnapshot="";populateChat()
         val input=EditText(this).apply{hint="Mensaje";setTextColor(ink);setHintTextColor(secondary);maxLines=3;setSingleLine(false);setPadding(dp(12),dp(12),dp(12),dp(12));background=surface(card)}
         root.addView(input,LinearLayout.LayoutParams(-1,-2))
@@ -197,7 +198,23 @@ class PhoneActivity:Activity(){
         if(signature==lastChatSnapshot&&chatLog.childCount>0)return
         lastChatSnapshot=signature;chatLog.removeAllViews()
         if(rows.isEmpty())chatLog.addText("Escribe un mensaje a Digi.",14f,secondary)
-        rows.forEach{j->val role=j.optString("role");chatLog.addText(role+"\n"+j.optString("text"),14f,if(role=="Tú")ink else accent)}
+        rows.forEachIndexed{i,j->
+            val role=j.optString("role")
+            val original=j.optString("text")
+            val view=chatLog.addText(role+"\n"+original,14f,if(role=="Tú")ink else accent)
+            val prev=rows.getOrNull(i-1)
+            if(role!="Tú"&&prev!=null&&prev.optString("role")=="Tú")view.setOnClickListener{
+                val s=LocalBrain.store(this)
+                if(!s.flag("style")){noticeResult("Activa Personalidad en Cerebro.");return@setOnClickListener}
+                val q=prev.optString("text")
+                val edit=EditText(this).apply{setText(original);maxLines=6;filters=arrayOf(android.text.InputFilter.LengthFilter(1200))}
+                AlertDialog.Builder(this).setTitle("Enseñar a Digi")
+                    .setMessage("Tu mensaje\n$q\n\nAprueba la respuesta tal cual o escribe la que preferirías. Se guardan localmente el mensaje, la original y tu versión. Se usan hasta 48 tokens finales del mensaje y 64 iniciales de cada respuesta.")
+                    .setView(edit).setNegativeButton("Cancelar",null).setPositiveButton("Guardar ejemplo"){_,_->
+                        noticeResult(if(Style.save(s,q,original,edit.text.toString()))"Guardado · "+s.rows("styles").size+" mensajes distintos" else "Sin cambios. Revisa el texto y espera a que Digi esté libre.")
+                    }.show()
+            }
+        }
     }
     private fun noticeResult(error:String?){
         if(isDestroyed)return
@@ -263,18 +280,41 @@ class PhoneActivity:Activity(){
         instincts.addButton("Dormir ahora"){if(!LocalBrain.manualSleep(this,::noticeResult))Toast.makeText(this,"Cerebro ocupado",Toast.LENGTH_SHORT).show()}
         instincts.addButton("Despertar"){LocalBrain.wake(this);refreshBrain()}
         val learning=section(root);learning.addText("Aprendizaje durante el descanso",18f,ink,true)
-        learning.addText("Qwen3 LoRA experimental · ARM64. Entrena la selección de herramientas sobre pasos verificados. Usa pesos SafeTensors independientes de Qwen LiteRT. No entrena el chat.",13f,secondary)
+        learning.addText("Qwen3 LoRA experimental · ARM64. Entrena la selección de herramientas sobre pasos verificados. Usa pesos SafeTensors independientes de Qwen LiteRT. El estilo tiene su propio interruptor y adaptador.",13f,secondary)
         learning.addButton("Descargar pesos de entrenamiento · 1,50 GB"){
             AlertDialog.Builder(this).setTitle("Qwen3 para entrenamiento").setMessage("Descarga adicional. Puede usar datos móviles. Se recomienda Wi-Fi. Para aplicar el adaptador a las prácticas instala también Qwen3 de 614 MB.")
                 .setNegativeButton("Cancelar",null).setPositiveButton("Descargar"){_,_->LocalBrain.fetchTrainWeights(this)}.show()
         }
         learning.addButton("Cancelar descarga de pesos"){LocalBrain.cancelTrainWeights(this)}
-        val train=Switch(this).apply{text="Autoentrenamiento de Qwen";setTextColor(ink);isChecked=store.flag("learning",true)
+        val train=Switch(this).apply{text="Aprender herramientas";setTextColor(ink);isChecked=store.flag("learning",true)
             setOnCheckedChangeListener{_,on->store.flag("learning",on,true);refreshBrain()}}
         learning.addView(train)
         brainLearning=learning.addText("",14f,secondary)
-        learning.addText("Solo aprende de procedimientos comprobados, nunca de conversaciones privadas. Actualiza durante el descanso al cargar, con batería ≥30%, temperatura normal y más de 3,9 GB de RAM disponible. El dispositivo conserva la versión anterior si la evaluación falla.",13f,secondary)
+        learning.addText("Las herramientas se entrenan con procedimientos verificados. Actualiza durante el descanso al cargar, con batería ≥30%, temperatura normal y más de 3,9 GB de RAM disponible. El dispositivo conserva la versión anterior si la evaluación falla.",13f,secondary)
         learning.addButton("Restaurar pesos anteriores"){if(LocalBrain.rollbackLearning(this))refreshBrain() else Toast.makeText(this,"Sin checkpoint anterior o cerebro ocupado.",Toast.LENGTH_SHORT).show()}
+        val style=section(root)
+        style.addText("Personalidad · experimental",18f,ink,true)
+        val toggle=Switch(this).apply{
+            text="Aprender y aplicar mi estilo preferido";setTextColor(ink);isChecked=store.flag("style")
+            setOnCheckedChangeListener{_,on->store.flag("style",on,true);refreshBrain()}
+        }
+        style.addView(toggle)
+        style.addText("Usa los pesos de 1,50 GB. En Chat toca las respuestas que quieras enseñar. Se conservan hasta 16 ejemplos privados. Desde 3 mensajes distintos, al dormir prueba los últimos 5 y reserva el primero para evaluar. Tras aceptar un ajuste, Qwen elige entre dos respuestas del modelo principal. Puede tardar más. Al apagarlo se conserva el aprendizaje sin aplicarlo.",13f,secondary)
+        style.addButton("Ver ejemplos guardados"){
+            val log=store.rows("styles").joinToString("\n\n"){j->"Tú · "+j.optString("q")+"\nPreferida · "+j.optString("a")+j.optString("b").let{if(it.isBlank())"" else "\nOriginal · "+it}}
+            AlertDialog.Builder(this).setTitle("Ejemplos locales").setMessage(log.ifBlank{"Sin ejemplos"}).setPositiveButton("Cerrar",null).show()
+        }
+        style.addButton("Revertir último ajuste de estilo"){
+            noticeResult(if(Style.restore(this,store,false))"Estilo restaurado" else "Sin revisión anterior o cerebro ocupado")
+        }
+        style.addButton("Borrar ejemplos y ajustes de estilo"){
+            AlertDialog.Builder(this).setTitle("¿Borrar el aprendizaje de estilo?").setMessage("Se eliminan los ejemplos y adaptadores de personalidad. Se conservan el chat, la memoria y las herramientas.")
+                .setNegativeButton("Cancelar",null).setPositiveButton("Borrar"){_,_->
+                    val ok=Style.restore(this,store,true)
+                    toggle.isChecked=store.flag("style")
+                    noticeResult(if(ok)"Estilo eliminado" else "No se completó el borrado. Intenta cuando Digi esté libre.")
+                }.show()
+        }
         val web=section(root);web.addText("Exploración de internet",18f,ink,true)
         val webSwitch=Switch(this).apply{text="Proponer investigaciones públicas";setTextColor(ink);isChecked=store.flag("suggest_web");setOnCheckedChangeListener{_,on->store.flag("suggest_web",on,true)}}
         web.addView(webSwitch);web.addText("Digi propone consultas por iniciativa propia. Solo se envían a Wikipedia si autorizas el texto exacto; no salen conversaciones ni recuerdos.",13f,secondary)
@@ -325,6 +365,17 @@ class PhoneActivity:Activity(){
             "Intentos del objetivo: "+s.number("attempts")+" · Habilidades/mejoras validadas: "+s.number("unlocks")).filter{it.isNotBlank()}.joinToString("\n")
         if(::brainLearning.isInitialized)brainLearning.text=(if(TrainWeights.ready(this))"Pesos verificados" else LocalBrain.trainStatus.ifBlank{TrainWeights.message(this).ifBlank{"Faltan pesos"}})+"\nQwen LoRA · revisión "+AndroidLearning.version(s)+" · Experiencias verificadas: "+AndroidLearning.samples(s).size+
             "\n"+s.text("q_status","Aún no entrenado")
+        if(::brainLearning.isInitialized){
+            val count=s.rows("styles").size
+            val state=when{
+                !s.flag("style")->"Desactivado"
+                !TrainWeights.ready(this)->"Faltan pesos de entrenamiento"
+                count<3->"Faltan "+(3-count)+" ejemplos"
+                s.long("style_seq")!=s.long("style_done")->"Pendiente de descanso con carga y RAM suficiente (pausa de 5 min)"
+                else->"Sin ejemplos nuevos"
+            }
+            brainLearning.append("\n\nPersonalidad r"+s.number("style_v")+" · "+count+" ejemplos\n"+state+"\n"+s.text("style_status")+"\n"+s.text("style_chat"))
+        }
         brainInvite.text=s.text("invite").ifBlank{"Sin invitación pendiente."}
         brainWeb.text=s.text("web_query").ifBlank{"Sin consulta propuesta."}+"\n"+s.text("web_goal")
         brainSkills.text=s.recipes().joinToString("\n\n"){it.challenge+" · "+it.steps.joinToString(" → ")+" · "+RecipeLab.verify(it).let{v->"${v.passed}/${v.total} pruebas"}}.ifBlank{"Explora para desbloquear procedimientos comprobados."}

@@ -63,7 +63,8 @@ java -Xmx3g -cp "$gradlelib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -Xskip
   phone/src/test/kotlin/com/francorolhaiser/digi/phone/CognitionChecks.kt
 java -cp "$out/checks:$out/deps/kotlin-stdlib.jar" com.francorolhaiser.digi.phone.CognitionChecks | tee "$out/dist/checks.txt"
 java -cp "$out/classes:$out/deps/kotlin-stdlib.jar" com.francorolhaiser.digi.phone.brain.PracticeChecks | tee -a "$out/dist/checks.txt"
-java -cp "$out/classes:$out/deps/kotlin-stdlib.jar" com.francorolhaiser.digi.phone.brain.StyleChecks phone/src/main/assets/qwen/bpe.bin | tee -a "$out/dist/checks.txt"
+java -cp "$out/classes:$out/deps/kotlin-stdlib.jar" com.francorolhaiser.digi.phone.brain.StyleChecks phone/src/main/assets/qwen/bpe.bin build-qwen/spanish.txt | tee -a "$out/dist/checks.txt"
+build-qwen/host/digiq build-qwen build-qwen/spanish.txt | tee -a "$out/dist/checks.txt"
 python3 - "$out" <<'PY'
 import pathlib,sys,zipfile,shutil
 root=pathlib.Path(sys.argv[1]); dest=root/'packed.apk'

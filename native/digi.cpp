@@ -99,6 +99,17 @@ extern "C" JNIEXPORT jfloatArray JNICALL Java_com_francorolhaiser_digi_phone_bra
 }
 #else
 int main(int argc,char** argv){
+ if(argc==3){
+  ifstream stream(argv[2]);int token;vector<int> values;
+  while(stream>>token)values.push_back(token);
+  auto rows=parse(values);ensure(rows.size()==3);
+  auto metrics=style(argv[1],"","spanish.adapter",values);
+  auto &r=rows.front();
+  values.resize(3+r.prompt.size()+r.chosen.size()+r.rejected.size());
+  auto z=style(argv[1],"spanish.adapter","",values);
+  cout<<"Spanish style reload: "<<metrics[0]<<" -> "<<metrics[1]<<" margin "<<metrics[2]<<" -> "<<metrics[3]<<" gains "<<z[0]<<" / "<<z[1]<<endl;
+  ensure(abs(z[0]-z[1])>1e-6f);return 0;
+ }
  vector<int> test={3,151644,872,198,2,42,151645,2,56,151645};
  vector<int> data=test;
  data.insert(data.end(),{3,151644,872,199,2,42,151645,2,56,151645});

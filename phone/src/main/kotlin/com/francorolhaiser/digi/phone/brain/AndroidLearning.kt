@@ -20,13 +20,13 @@ internal object AndroidLearning{
     fun samples(s:BrainStore)=(0..7).mapNotNull{i->s.number("q_example_"+i).takeIf{it in 1..7}?.let{i*10+it-1}}
     fun pending(s:BrainStore)=s.flag("learning",true)&&samples(s).isNotEmpty()&&
         (samples(s).joinToString()!=s.text("q_batch")||s.number("q_trials")<3)
-    private fun available(c:Context):Boolean{
+    fun available(c:Context):Boolean{
         val r=DeviceResources.read(c);val pm=c.getSystemService(PowerManager::class.java)
         return r.charging==true&&(r.battery?:0)>=30&&r.ramAvailable>3900000000L&&!pm.isPowerSaveMode&&
             (Build.VERSION.SDK_INT<29||pm.currentThermalStatus<PowerManager.THERMAL_STATUS_MODERATE)
     }
-    fun due(c:Context,s:BrainStore)=TrainWeights.ready(c)&&pending(s)&&available(c)&&System.currentTimeMillis()-s.long("q_last")>=300000
-    private fun dir(c:Context):String{
+    fun due(c:Context,s:BrainStore)=Style.due(c,s)||TrainWeights.ready(c)&&pending(s)&&available(c)&&System.currentTimeMillis()-s.long("q_last")>=300000
+    fun dir(c:Context):String{
         check(TrainWeights.ready(c)){"Faltan pesos de Qwen"}
         val d=requireNotNull(TrainWeights.externalModel(c)?.parentFile)
         c.assets.open("qwen/config.json").use{File(d,"config.json").writeBytes(it.readBytes())}
@@ -38,6 +38,7 @@ internal object AndroidLearning{
         return tools[QBridge.run(dir(c),path(c,version(s)),"",intArrayOf(),key).single().toInt()]
     }
     fun sleep(c:Context,s:BrainStore,active:()->Boolean,report:(String)->Unit){
+        if(Style.due(c,s)){Style.sleep(c,s,active,report);return}
         if(!due(c,s)){
             s.put("q_status",when{
                 !TrainWeights.ready(c)->"Descarga los pesos de entrenamiento"

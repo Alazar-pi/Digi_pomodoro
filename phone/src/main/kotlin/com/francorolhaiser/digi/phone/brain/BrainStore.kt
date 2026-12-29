@@ -9,6 +9,7 @@ import org.json.JSONObject
 /** Bounded private memory, kept separately from v0.55 identity and avoidance. */
 internal class BrainStore(context:Context){
     private val p=context.getSharedPreferences(StorageContract.COGNITION,Context.MODE_PRIVATE)
+    fun styleCommit(v:Int,prev:Int,batch:Long)=p.edit().putInt("style_v",v).putInt("style_prev",prev).putLong("style_done",batch).commit()
     fun qCommit(v:Int,prev:Int)=p.edit().putInt("q_revision",v).putInt("q_prev",prev).commit()
     fun flag(k:String,d:Boolean=false)=p.getBoolean(k,d)
     fun flag(k:String,v:Boolean,write:Boolean){if(write)p.edit().putBoolean(k,v).apply()}

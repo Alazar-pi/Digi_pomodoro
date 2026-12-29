@@ -57,6 +57,12 @@ internal object StyleChecks{
         check(t.pack("hola","sí","").last()==0)
         check(runCatching{t.pack("hola","sí","sí")}.isFailure)
         check(t.pack("a ".repeat(120),"b ".repeat(120),"c ".repeat(120)).size<=195)
+        if(args.size>1){
+            val data=t.pack("Estoy cansado","Descansa un rato.","Debes descansar.")+
+                t.pack("Estoy agotado","Descansa un poco.","Debes dormir.")+
+                t.pack("Estoy triste","Te escucho.","")
+            java.io.File(args[1]).writeText(data.joinToString(" "))
+        }
         println("Style tokenizer and masking boundaries OK")
     }
 }
