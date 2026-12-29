@@ -9,7 +9,7 @@ bt="$sdk/build-tools/35.0.0"
 android="$sdk/platforms/android-35/android.jar"
 test -f "$android"
 test -x "$bt/aapt2"
-bash tools/fetch-learning-assets.sh
+DIGI_TEST_QWEN=1 bash tools/qwen.sh
 ./gradlew --version >/dev/null
 gradlelib=$(find "${GRADLE_USER_HOME:-$HOME/.gradle}/wrapper/dists" -type d -path '*/gradle-8.9/lib' | head -1)
 test -f "$gradlelib/kotlin-compiler-embeddable-1.9.23.jar"
@@ -58,12 +58,9 @@ java -Xmx3g -cp "$out/deps/r8.jar" com.android.tools.r8.D8 --min-api 28 --lib "$
 # Independent tests with the same compiler and actual TinyStories weights.
 java -Xmx3g -cp "$gradlelib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -Xskip-metadata-version-check -no-stdlib -no-reflect -classpath "$out/deps/kotlin-stdlib.jar" -d "$out/checks" \
   phone/src/main/kotlin/com/francorolhaiser/digi/phone/brain/CognitiveProtocol.kt \
-  phone/src/main/kotlin/com/francorolhaiser/digi/phone/brain/TrainableExplorer.kt \
-  phone/src/test/kotlin/com/francorolhaiser/digi/phone/CognitionChecks.kt \
-  phone/src/test/kotlin/com/francorolhaiser/digi/phone/WeightTrainingChecks.kt
+  phone/src/test/kotlin/com/francorolhaiser/digi/phone/CognitionChecks.kt
 java -cp "$out/checks:$out/deps/kotlin-stdlib.jar" com.francorolhaiser.digi.phone.CognitionChecks | tee "$out/dist/checks.txt"
 java -cp "$out/classes:$out/deps/kotlin-stdlib.jar" com.francorolhaiser.digi.phone.brain.PracticeChecks | tee -a "$out/dist/checks.txt"
-java -Xmx256m -cp "$out/checks:$out/deps/kotlin-stdlib.jar" com.francorolhaiser.digi.phone.WeightTrainingChecks phone/src/main/assets/learning | tee -a "$out/dist/checks.txt"
 python3 - "$out" <<'PY'
 import pathlib,sys,zipfile,shutil
 root=pathlib.Path(sys.argv[1]); dest=root/'packed.apk'
@@ -93,7 +90,7 @@ with zipfile.ZipFile(dest,'a',compression=zipfile.ZIP_DEFLATED) as apk:
     else:add(n,z.read(n))
  assert 'classes.dex' in seen
  assert any(n.startswith('lib/arm64-v8a/') for n in seen)
- assert 'assets/learning/stories15M.bin' in seen
+ add("lib/arm64-v8a/libdigiq.so",pathlib.Path("build-qwen/android/libdigiq.so").read_bytes(),zipfile.ZIP_STORED)
 PY
 "$bt/zipalign" -P 16 -f 4 "$out/packed.apk" "$out/dist/Digi-unsigned.apk"
 "$bt/zipalign" -c -P 16 4 "$out/dist/Digi-unsigned.apk"
