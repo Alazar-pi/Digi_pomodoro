@@ -1,6 +1,7 @@
 package com.francorolhaiser.digi.phone
 
 import android.Manifest
+import com.francorolhaiser.digi.phone.brain.Qwen
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
@@ -46,6 +47,7 @@ class PhoneActivity:Activity(){
     private lateinit var usageToggle:Switch
     private lateinit var animation:Switch
     private var tab=3
+    private lateinit var explorerStatus:TextView
     private lateinit var brainStatus:TextView
     private lateinit var brainDiary:TextView
     private lateinit var brainSkills:TextView
@@ -219,6 +221,23 @@ class PhoneActivity:Activity(){
         model.addView(gpu)
         model.addButton("Cancelar descarga de Gemma"){if(!LocalBrain.cancelDownload(this))Toast.makeText(this,"No hay descarga en curso",Toast.LENGTH_SHORT).show();refreshBrain()}
         model.addButton("Detener procesamiento cognitivo"){LocalBrain.enable(this,false);render()}
+        val explorer=section(root)
+        explorer.addText("Exploración con herramientas",18f,ink,true)
+        explorerStatus=explorer.addText("",14f,secondary)
+        explorer.addButton("Descargar Qwen3 0.6B · 614 MB",true){
+            AlertDialog.Builder(this).setTitle("Qwen3 para exploración local")
+                .setMessage("Descarga independiente de Gemma. Android puede usar datos móviles. Qwen se usa para inferencia, sin entrenamiento de sus pesos.")
+                .setNegativeButton("Cancelar",null).setPositiveButton("Descargar"){_,_->LocalBrain.fetchQwen(this)}.show()
+        }
+        explorer.addButton("Cancelar descarga de Qwen"){LocalBrain.cancelQwen(this);refreshBrain()}
+        explorer.addView(Switch(this).apply{
+            text="Usar Qwen en ciclos autónomos";setTextColor(ink);isChecked=store.flag("q_auto",true)
+            setOnCheckedChangeListener{_,v->store.flag("q_auto",v,true)}
+        })
+        explorer.addText("Cada prueba pide dos acciones de lectura en orden. Ambos modelos recorren los mismos cuatro objetivos. El diario guarda los resultados.",13f,secondary)
+        for(q in listOf(true,false))explorer.addButton(if(q)"Probar Qwen" else "Probar modelo principal"){
+            if(!LocalBrain.practice(this,q,::noticeResult))Toast.makeText(this,"Cerebro ocupado",Toast.LENGTH_SHORT).show()
+        }
         val instincts=section(root);instincts.addText("Instintos",18f,ink,true)
         val auto=Switch(this).apply{text="Iniciativa autónoma";setTextColor(ink);isChecked=store.flag("enabled");setOnCheckedChangeListener{_,on->LocalBrain.enable(this@PhoneActivity,on)}}
         instincts.addView(auto)
@@ -295,6 +314,7 @@ class PhoneActivity:Activity(){
     private fun refreshBrain(){
         if(!::brainStatus.isInitialized)return
         val s=LocalBrain.store(this)
+        explorerStatus.text=(if(Qwen.ready(this))"Qwen3 · archivo verificado" else LocalBrain.qStatus.ifBlank{Qwen.message(this).ifBlank{"Qwen3 no instalado"}})+"\n\nMemoria de trabajo\n"+s.text("work","Sin pruebas registradas")
         brainStatus.text=listOf(if(LocalBrain.hasModel(this))"Modelo: "+s.text("model_name","Importado")+" · "+(LocalBrain.modelSize(this)/1_000_000)+" MB" else "Sin modelo instalado",
             LocalBrain.status,LocalBrain.progress,LocalBrain.downloadStatus,"Instinto: "+LocalBrain.instinct+" · "+LocalBrain.phase,
             "Intentos del objetivo: "+s.number("attempts")+" · Habilidades/mejoras validadas: "+s.number("unlocks")).filter{it.isNotBlank()}.joinToString("\n")

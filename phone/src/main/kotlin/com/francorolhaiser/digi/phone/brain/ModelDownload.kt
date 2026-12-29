@@ -10,11 +10,16 @@ import java.io.File
 import java.security.MessageDigest
 
 /** Android owns the network transfer. A persisted job id survives Digi's process. */
-internal object ModelDownload {
-    private const val HASH="ab7838cdfc8f77e54d8ca45eadceb20452d9f01e4bfade03e5dce27911b27e42"
-    private const val PART="gemma-download.part"
-    private const val FINAL="gemma-4-E2B-it.litertlm"
-    private fun prefs(c:Context)=c.getSharedPreferences(StorageContract.MODEL_TRANSFER,Context.MODE_PRIVATE)
+internal object ModelDownload:Transfer("Gemma",StorageContract.MODEL_TRANSFER,LocalBrain.MODEL_URL,LocalBrain.MODEL_SIZE,
+    "ab7838cdfc8f77e54d8ca45eadceb20452d9f01e4bfade03e5dce27911b27e42","gemma-download.part","gemma-4-E2B-it.litertlm")
+internal object Qwen:Transfer("Qwen3 0.6B","digi_qwen_v1",
+    "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/Qwen3-0.6B.litertlm",613722264L,
+    "c5f39b4191926786c3e6668b62af4d6eb15248dfc7a5348252a9b406f33f2108","qwen.part","Qwen3-0.6B.litertlm"){
+    fun ready(c:Context)=selected(c)&&externalModel(c)?.length()==size
+}
+internal open class Transfer(val label:String,val key:String,val url:String,val size:Long,
+    val HASH:String,val PART:String,val FINAL:String){
+    private fun prefs(c:Context)=c.getSharedPreferences(key,Context.MODE_PRIVATE)
     private fun manager(c:Context)=c.getSystemService(DownloadManager::class.java)
     private fun directory(c:Context)=c.getExternalFilesDir(StorageContract.MODEL_DIRECTORY)
     private fun part(c:Context)=File(requireNotNull(directory(c)){"Almacenamiento no disponible"},PART)
@@ -29,13 +34,13 @@ internal object ModelDownload {
         val folder=requireNotNull(directory(c)){"Almacenamiento no disponible"}
         val oldPartial=File(File(c.filesDir,StorageContract.MODEL_DIRECTORY),"model.partial")
         // Old beta's unmanaged partial cannot be safely resumed by DownloadManager.
-        if(oldPartial.isFile)oldPartial.delete()
-        require(folder.usableSpace>LocalBrain.MODEL_SIZE+100_000_000){"Espacio libre insuficiente para el modelo"}
+        if(key==StorageContract.MODEL_TRANSFER&&oldPartial.isFile)oldPartial.delete()
+        require(folder.usableSpace>size+100_000_000){"Espacio libre insuficiente para el modelo"}
         val pending=part(c)
         if(pending.exists())check(pending.delete()){"No se pudo limpiar una descarga anterior"}
-        val request=DownloadManager.Request(Uri.parse(LocalBrain.MODEL_URL))
-            .setTitle("Digi · cerebro Gemma")
-            .setDescription("Descarga de 2,58 GB; continúa en segundo plano")
+        val request=DownloadManager.Request(Uri.parse(url))
+            .setTitle("Digi · cerebro $label")
+            .setDescription("Descarga de ${size/1000000} MB; continúa en segundo plano")
             .setDestinationInExternalFilesDir(c,StorageContract.MODEL_DIRECTORY,PART)
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setAllowedOverMetered(true).setAllowedOverRoaming(false)
@@ -63,7 +68,7 @@ internal object ModelDownload {
         }
     }
     fun describe(s:Snapshot):String{
-        val progress="${s.bytes.coerceAtLeast(0)/1_000_000} / ${LocalBrain.MODEL_SIZE/1_000_000} MB"
+        val progress="${s.bytes.coerceAtLeast(0)/1_000_000} / ${size/1_000_000} MB"
         return when(s.state){
             DownloadManager.STATUS_PENDING->"Descarga en cola · $progress"
             DownloadManager.STATUS_RUNNING->"Descarga en segundo plano · $progress"
@@ -84,7 +89,7 @@ internal object ModelDownload {
         require(s.state==DownloadManager.STATUS_SUCCESSFUL)
         val pending=part(c);val final=requireNotNull(externalModel(c))
         val candidate=if(pending.isFile)pending else final
-        check(candidate.isFile&&candidate.length()==LocalBrain.MODEL_SIZE){"Modelo incompleto o tamaño incorrecto"}
+        check(candidate.isFile&&candidate.length()==size){"Modelo incompleto o tamaño incorrecto"}
         val pm=c.getSystemService(PowerManager::class.java)
         val lock=pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Digi:VerifyModel")
         lock.acquire(10*60_000L)
@@ -103,7 +108,7 @@ internal object ModelDownload {
                 if(candidate==pending)android.system.Os.rename(pending.absolutePath,final.absolutePath)
                 // Same-directory rename; a local import or previous model is untouched until verified.
                 check(prefs(c).edit().remove("download_id").putBoolean("external_selected",true)
-                    .putString("download_message","Gemma descargado y verificado (SHA-256)").commit()){"No se pudo guardar el estado"}
+                    .putString("download_message","$label descargado y verificado (SHA-256)").commit()){"No se pudo guardar el estado"}
                 runCatching{manager(c).remove(s.id)}
                 return true
             }
