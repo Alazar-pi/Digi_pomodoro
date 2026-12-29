@@ -11,6 +11,8 @@ cmake -S native -B "$dir/android" -G Ninja -DMFT="$dir/mft" -DCMAKE_TOOLCHAIN_FI
 cmake --build "$dir/android" --target digiq -j 4
 mkdir -p phone/src/main/assets/qwen
 cp "$dir/mft/LICENSE" phone/src/main/assets/qwen/LICENSE
+curl -fsSL --retry 3 https://huggingface.co/Qwen/Qwen3-0.6B/resolve/main/tokenizer.json -o "$dir/tokenizer.json"
+python3 tools/vocab.py "$dir/tokenizer.json"
 if [[ "${DIGI_TEST_QWEN:-0}" == "1" ]]; then
  cmake -S native -B "$dir/host" -G Ninja -DMFT="$dir/mft" -DCMAKE_BUILD_TYPE=Release
  cmake --build "$dir/host" --target digiq -j 4

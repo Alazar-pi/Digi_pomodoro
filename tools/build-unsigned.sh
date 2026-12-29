@@ -9,7 +9,7 @@ bt="$sdk/build-tools/35.0.0"
 android="$sdk/platforms/android-35/android.jar"
 test -f "$android"
 test -x "$bt/aapt2"
-bash tools/qwen.sh
+DIGI_TEST_QWEN=1 bash tools/qwen.sh
 ./gradlew --version >/dev/null
 gradlelib=$(find "${GRADLE_USER_HOME:-$HOME/.gradle}/wrapper/dists" -type d -path '*/gradle-8.9/lib' | head -1)
 test -f "$gradlelib/kotlin-compiler-embeddable-1.9.23.jar"
@@ -63,6 +63,7 @@ java -Xmx3g -cp "$gradlelib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -Xskip
   phone/src/test/kotlin/com/francorolhaiser/digi/phone/CognitionChecks.kt
 java -cp "$out/checks:$out/deps/kotlin-stdlib.jar" com.francorolhaiser.digi.phone.CognitionChecks | tee "$out/dist/checks.txt"
 java -cp "$out/classes:$out/deps/kotlin-stdlib.jar" com.francorolhaiser.digi.phone.brain.PracticeChecks | tee -a "$out/dist/checks.txt"
+java -cp "$out/classes:$out/deps/kotlin-stdlib.jar" com.francorolhaiser.digi.phone.brain.StyleChecks phone/src/main/assets/qwen/bpe.bin | tee -a "$out/dist/checks.txt"
 python3 - "$out" <<'PY'
 import pathlib,sys,zipfile,shutil
 root=pathlib.Path(sys.argv[1]); dest=root/'packed.apk'

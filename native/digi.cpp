@@ -86,18 +86,26 @@ static vector<float> run(string dir,string old,string next,vector<int> samples,i
  }
  return {a/samples.size(),b/samples.size(),ok,now,lost,delta};
 }
+#include "style.h"
 #ifdef __ANDROID__
 #include <jni.h>
 extern "C" JNIEXPORT jfloatArray JNICALL Java_com_francorolhaiser_digi_phone_brain_QBridge_run(JNIEnv* e,jobject,jstring d,jstring o,jstring n,jintArray arr,jint key){
  try{
   auto str=[&](jstring s){auto p=e->GetStringUTFChars(s,nullptr);string r(p);e->ReleaseStringUTFChars(s,p);return r;};
   vector<int> v(e->GetArrayLength(arr));if(v.size())e->GetIntArrayRegion(arr,0,v.size(),v.data());
-  auto values=run(str(d),str(o),str(n),v,key);
+  auto values=key==-2?style(str(d),str(o),str(n),v):run(str(d),str(o),str(n),v,key);
   auto out=e->NewFloatArray(values.size());e->SetFloatArrayRegion(out,0,values.size(),values.data());return out;
  }catch(const exception& ex){e->ThrowNew(e->FindClass("java/lang/IllegalStateException"),ex.what());return nullptr;}
 }
 #else
 int main(int argc,char** argv){
+ vector<int> test={3,151644,872,198,2,42,151645,2,56,151645};
+ vector<int> data=test;
+ data.insert(data.end(),{3,151644,872,199,2,42,151645,2,56,151645});
+ auto v=style(argv[1],"","style.adapter",data);
+ auto z=style(argv[1],"style.adapter","",test);
+ ensure(abs(z[0]-z[1])>1e-6f);
+ cout<<"Style reload: "<<v[0]<<" -> "<<v[1]<<" gains "<<z[0]<<" / "<<z[1]<<endl;
  auto r=run(argv[1],"","test.adapter",{0,11},-1);
  ensure(r[5]>0);
  cout<<"Qwen3 LoRA reload: loss "<<r[0]<<" -> "<<r[1]<<" logit delta "<<r[5]<<endl;
