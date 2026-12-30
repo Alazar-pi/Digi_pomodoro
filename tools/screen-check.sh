@@ -94,8 +94,25 @@ tap Sistema
 snap ajustes
 tap 'Activar Digi'
 snap flotante
-tap 'Activa para conversar' 2 || adb shell 'input tap 416 795; input tap 416 795'
-sleep 1; adb exec-out screencap -p >"$out/vineta.png"
-adb shell uiautomator dump /sdcard/view.xml >/dev/null || (sleep 3; adb shell uiautomator dump /sdcard/view.xml)
-adb exec-out cat /sdcard/view.xml >"$RUNNER_TEMP/view.xml"
-grep -q 'Micrófono' "$RUNNER_TEMP/view.xml"
+# Temporary instrumentation package only. It shares the disposable emulator key.
+bt="$sdk/build-tools/35.0.0"
+android="$sdk/platforms/android-35/android.jar"
+probe="$RUNNER_TEMP/probe"
+mkdir -p "$probe/classes" "$probe/dex"
+cat >"$probe/AndroidManifest.xml" <<'XML'
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="digi.test">
+  <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="34"/>
+  <application android:label="Digi gesture test"/>
+  <instrumentation android:name="digi.test.GestureProbe" android:targetPackage="com.francorolhaiser.digipomodoro.v06betapreview"/>
+</manifest>
+XML
+javac -source 8 -target 8 -classpath "$android" -d "$probe/classes" tools/GestureProbe.java
+"$bt/d8" --lib "$android" --min-api 28 --output "$probe/dex" "$probe/classes/digi/test/GestureProbe.class"
+"$bt/aapt2" link -I "$android" --manifest "$probe/AndroidManifest.xml" -o "$probe/base.apk"
+(cd "$probe/dex"; zip -q "$probe/base.apk" classes.dex)
+"$bt/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android --out "$probe/test.apk" "$probe/base.apk"
+adb install --no-streaming -t "$probe/test.apk"
+adb shell am instrument -w digi.test/digi.test.GestureProbe
+for name in double-tap shaken refuge; do
+  adb pull "/sdcard/Android/data/$pkg/files/$name.png" "$out/$name.png"
+done

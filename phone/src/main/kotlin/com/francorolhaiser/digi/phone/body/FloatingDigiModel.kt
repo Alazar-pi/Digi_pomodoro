@@ -53,10 +53,11 @@ internal class FloatingDigiModel(seed:Int=Random.nextInt(),initialAvoid:FloatArr
     }
     private var prankExpires=0f
     private var noticedAt=-100f
-    private var patLoad=0f
-    private var patTolerance=4.5f+rng.nextFloat()*2.5f
     private var playAt=17f+rng.nextFloat()*18f
-    private var dragWasUpset=false
+    fun escape(){
+        if(upset)return
+        manualPose=Pose.AUTO;patsLeft=0;settle(Mood.ANNOYED)
+    }
     fun restorePose(pose:Pose){manualPose=pose;settle(when(pose){Pose.AUTO->Mood.IDLE;Pose.SIT->Mood.SIT;Pose.LIE->Mood.LIE})}
     fun cycleManualPose(){
         if(upset)return
@@ -96,7 +97,7 @@ internal class FloatingDigiModel(seed:Int=Random.nextInt(),initialAvoid:FloatArr
     }
     /** Physical sleep reflects the central drive, rather than firing its own timer. */
     fun reflectSleep(sleeping:Boolean):Boolean{
-        if(manualPose!=Pose.AUTO||mood==Mood.DRAG)return false
+        if(upset||manualPose!=Pose.AUTO||mood==Mood.DRAG)return false
         if(sleeping&&mood!=Mood.SLEEP){val moving=walking;settle(Mood.SLEEP);return moving}
         if(!sleeping&&mood==Mood.SLEEP)settle(Mood.IDLE)
         return false
@@ -105,7 +106,6 @@ internal class FloatingDigiModel(seed:Int=Random.nextInt(),initialAvoid:FloatArr
     fun step(dt:Float,pranks:Boolean,allowedAttention:Boolean=true){
         val delta=dt.coerceIn(0f,.5f)
         time+=delta
-        patLoad=(patLoad-delta*.65f).coerceAtLeast(0f)
         val decay=1f-delta*.0008f
         for(i in avoidance.indices)avoidance[i]*=decay
         if(manualPose!=Pose.AUTO){
@@ -120,16 +120,20 @@ internal class FloatingDigiModel(seed:Int=Random.nextInt(),initialAvoid:FloatArr
         if(!allowedAttention&&(wantsPats||mood==Mood.WALK&&destination==Mood.MISCHIEF)){patsLeft=0;settle(Mood.IDLE)}
         if(mood==Mood.DRAG)return
         if(mood==Mood.ANNOYED){
-            if(time>=until)go(if(x>.5f).035f else .965f,.92f,Mood.HIDE,true)
+            if(time>=until){
+                tx=if(x>.5f).035f else .965f
+                ty=listOf(.16f,.48f,.86f).minByOrNull{avoidanceAt(tx,it)+abs(y-it)}?:.48f
+                facingRight=tx>x;destination=Mood.HIDE;mood=Mood.RUN;until=time+3f
+            }
             return
         }
         if(mood==Mood.HIDE){
-            if(time>=until){patLoad=0f;patTolerance=4.5f+rng.nextFloat()*2.5f;attentionAt=max(attentionAt,time+12f);settle(Mood.IDLE)}
+            if(time>=until){attentionAt=max(attentionAt,time+12f);settle(Mood.IDLE)}
             return
         }
         if(walking){
             val dx=tx-x;val dy=ty-y;val d=hypot(dx,dy)
-            val speed=(if(fleeing).33f else .079f)*delta
+            val speed=(if(fleeing&&destination==Mood.HIDE).88f else if(fleeing).33f else .079f)*delta
             if(d<=speed+.002f||time>=until){moveTo(tx,ty);settle(destination)}
             else moveTo(x+dx/d*speed,y+dy/d*speed)
             return
@@ -172,10 +176,6 @@ internal class FloatingDigiModel(seed:Int=Random.nextInt(),initialAvoid:FloatArr
     }
     fun pat(){
         if(upset)return
-        patLoad+=1f
-        if(patLoad>=patTolerance){
-            patsLeft=0;manualPose=Pose.AUTO;settle(Mood.ANNOYED);return
-        }
         if(mood==Mood.MISCHIEF&&patsLeft>0){
             patsLeft--;if(patsLeft==0)settle(Mood.JOY)
         }else{patsLeft=0;settle(Mood.JOY)}
@@ -183,7 +183,9 @@ internal class FloatingDigiModel(seed:Int=Random.nextInt(),initialAvoid:FloatArr
     /** A deliberate drag of >=700ms always overrides the joke. */
     fun grab(heldSeconds:Float):Boolean{
         if(mood==Mood.MISCHIEF&&patsLeft>0&&heldSeconds<.7f)return false
-        dragWasUpset=upset;manualPose=Pose.AUTO;patsLeft=0;mood=Mood.DRAG;return true
+        if(upset)return false
+        manualPose=Pose.AUTO;patsLeft=0;mood=Mood.DRAG;return true
     }
-    fun release(){if(mood==Mood.DRAG){settle(if(dragWasUpset)Mood.ANNOYED else Mood.JOY);dragWasUpset=false}}
+    fun release(){if(mood==Mood.DRAG){settle(Mood.JOY)}}
 }
+

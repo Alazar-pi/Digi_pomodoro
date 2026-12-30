@@ -673,7 +673,7 @@ class PhoneActivity:Activity(){
             refreshStatus()
         }
         pair(overview,petAction,sleepAction)
-        overview.addText("Un toque para mimarlo · Dos para conversar\nArrastra para moverlo · Mantén pulsado para cambiar la postura",13f,secondary)
+        overview.addText("Un toque para mimarlo · Dos para conversar\nArrastra para moverlo · Mantén pulsado para cambiar la postura\nSi insistes con los toques o lo sacudes, se soltará y buscará refugio.",13f,secondary)
         val events=section(root);events.addText("Últimos 7 días",17f,ink,true)
         chart=ActivityChart(this)
         events.addView(chart,LinearLayout.LayoutParams(-1,dp(104)))

@@ -11,6 +11,8 @@ import kotlin.math.*
 import com.francorolhaiser.digi.phone.agent.*
 import com.francorolhaiser.digi.phone.agent.Trace
 import com.francorolhaiser.digi.phone.body.FloatingDigiModel
+import com.francorolhaiser.digi.phone.body.TapSeries
+import com.francorolhaiser.digi.phone.body.ShakePath
 import com.francorolhaiser.digi.phone.brain.CognitiveBodyPolicy
 import com.francorolhaiser.digi.phone.brain.LocalBrain
 import com.francorolhaiser.digi.phone.memory.DigiMemory
@@ -125,6 +127,7 @@ class FloatingDigiService:Service(){
         try{wm.addView(view,p);attached=true}catch(e:Exception){pet=null;params=null;stopSelf()}
     }
     private fun hide(){
+        pet?.cancelGesture()
         chat.close()
         if(attached)runCatching{wm.removeViewImmediate(pet)}
         attached=false;pet=null;params=null;touchActive=false
@@ -135,7 +138,7 @@ class FloatingDigiService:Service(){
         val nx=(b.left+model.x*b.width()).roundToInt();val ny=(b.top+model.y*b.height()).roundToInt()
         val safeFlags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
         val flags=safeFlags or (if(model.hiding)WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0)
-        val alpha=if(model.hiding).64f else if(prefs().getBoolean("discreet",false)&&!touchActive&&!chat.open).72f else 1f
+        val alpha=if(model.hiding).45f else if(prefs().getBoolean("discreet",false)&&!touchActive&&!chat.open).72f else 1f
         val dimension=px(size.toFloat())
         val changed=p.width!=dimension||nx!=p.x||ny!=p.y||p.flags!=flags||p.alpha!=alpha
         p.width=dimension;p.height=dimension;p.x=nx;p.y=ny;p.flags=flags;p.alpha=alpha
@@ -204,7 +207,7 @@ class FloatingDigiService:Service(){
                     if(n!=size){chat.close();size=n}
                     signals=prefs().getBoolean("signals",true)
                     marker=LocalBrain.presence(this@FloatingDigiService)
-                    val title=DigiMemory.identity(this@FloatingDigiService).name+", "+marker.title+". Activa para conversar."
+                    val title=DigiMemory.identity(this@FloatingDigiService).name+", "+(if(model.upset)bodyLabel(model.mood.name) else marker.title+". Activa para conversar.")
                     if(pet?.contentDescription!=title)pet?.contentDescription=title
                 }
                 show()
@@ -215,7 +218,7 @@ class FloatingDigiService:Service(){
                 }
                 if(!touchActive&&!chat.open){
                     val wasWalking=model.walking
-                    if(!sleeping)model.step(dt,false,LocalBrain.instinct=="SOCIABILIDAD")
+                    if(!sleeping||model.upset)model.step(dt,false,LocalBrain.instinct=="SOCIABILIDAD")
                     if(wasWalking&&!model.walking){core.finish(Outcome.SUCCESS,"Movimiento terminado");saveBody()}
                     if(!sleeping&&model.readyForDecision)decide(Event.READY)
                 }
@@ -240,7 +243,31 @@ class FloatingDigiService:Service(){
         private val sheet=portrait.sheet
         private var poseNoticeUntil=0L
         private var downX=0f;private var downY=0f;private var initialX=0f;private var initialY=0f
-        private var lastTap=0L
+        private val taps=TapSeries()
+        private val shakes=ShakePath()
+        private var detached=false
+        private fun resetTaps(){
+            this@FloatingDigiService.handler.removeCallbacks(finishTaps)
+            taps.reset()
+        }
+        fun cancelGesture(){
+            resetTaps();touchActive=false;dragging=false;detached=true
+            model.release()
+        }
+        private fun breakFree(){
+            resetTaps();chat.close()
+            dragging=false;touchActive=false;detached=true;poseNoticeUntil=0L
+            core.finish(Outcome.CANCELLED,"Digi se soltó")
+            model.escape();saveBody();invalidate()
+            if(prefs().getBoolean("haptic",true))performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        }
+        private fun track(e:MotionEvent):Boolean{
+            val ox=e.rawX-e.x;val oy=e.rawY-e.y
+            for(i in 0 until e.historySize){
+                if(shakes.sample((e.getHistoricalX(i)+ox)/density,(e.getHistoricalY(i)+oy)/density,e.getHistoricalEventTime(i)))return true
+            }
+            return shakes.sample(e.rawX/density,e.rawY/density,e.eventTime)
+        }
         private val singleTap=Runnable{
             if(attached&&!chat.open){
                 if(prefs().getBoolean("haptic",true))performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
@@ -252,38 +279,70 @@ class FloatingDigiService:Service(){
                 decide(Event.TOUCH)
             }
         }
+        private val finishTaps=Runnable{
+            if(attached&&!touchActive&&!model.upset)when(taps.finish()){
+                TapSeries.Action.CHAT->performClick()
+                TapSeries.Action.PAT->singleTap.run()
+                else->Unit
+            }
+        }
         private var downAt=0L;private var moved=false;private var dragging=false
         init{contentDescription="Digi flotante. Toca dos veces para conversar, una vez para mimarlo, arrastra para moverlo o mantén pulsado para sentarlo, acostarlo o dejarlo libre.";isClickable=true}
         override fun onTouchEvent(e:MotionEvent):Boolean{
-            when(e.actionMasked){
-                MotionEvent.ACTION_DOWN->{lastInteraction=SystemClock.elapsedRealtime();touchActive=true;downX=e.rawX;downY=e.rawY;initialX=model.x;initialY=model.y;downAt=SystemClock.elapsedRealtime();moved=false;dragging=false;return true}
-                MotionEvent.ACTION_MOVE->{
-                    val dx=e.rawX-downX;val dy=e.rawY-downY
-                    if(hypot(dx,dy)>px(6f))moved=true
-                    if(moved&&chat.open)chat.close()
-                    if(moved&&!dragging){dragging=model.grab((SystemClock.elapsedRealtime()-downAt)/1000f);if(dragging)core.finish(Outcome.CANCELLED,"Desplazamiento manual")}
-                    if(dragging){val b=bounds();model.moveTo(initialX+dx/b.width().coerceAtLeast(1),initialY+dy/b.height().coerceAtLeast(1));position();invalidate()}
-                    return true
-                }
-                MotionEvent.ACTION_UP->{
-                    if(dragging){model.recordDisplacement(initialX,initialY);saveAvoidance()
+            if(e.actionMasked==MotionEvent.ACTION_DOWN){
+                if(model.upset){detached=true;return true}
+                this@FloatingDigiService.handler.removeCallbacks(finishTaps)
+                if(taps.expired(e.eventTime))finishTaps.run()
+                if(model.upset){detached=true;return true}
+                detached=false;lastInteraction=SystemClock.elapsedRealtime();touchActive=true
+                downX=e.rawX;downY=e.rawY;initialX=model.x;initialY=model.y
+                downAt=e.eventTime;moved=false;dragging=false
+                shakes.reset(downX/density,downY/density,downAt)
+                return true
+            }
+            if(detached||!touchActive)return true
+            if(e.actionMasked==MotionEvent.ACTION_CANCEL||e.pointerCount!=1){
+                cancelGesture();return true
+            }
+            if(e.actionMasked!=MotionEvent.ACTION_MOVE&&e.actionMasked!=MotionEvent.ACTION_UP)return true
+            val dx=e.rawX-downX;val dy=e.rawY-downY
+            val held=(e.eventTime-downAt).coerceAtLeast(0L)
+            if(!moved&&hypot(dx,dy)>ViewConfiguration.get(context).scaledTouchSlop){
+                moved=true;resetTaps();if(chat.open)chat.close()
+            }
+            if(moved&&!dragging){
+                dragging=model.grab(held/1000f)
+                if(dragging)core.finish(Outcome.CANCELLED,"Desplazamiento manual")
+            }
+            if(dragging){
+                if(track(e)){breakFree();return true}
+                val b=bounds()
+                model.moveTo(initialX+dx/b.width().coerceAtLeast(1),initialY+dy/b.height().coerceAtLeast(1))
+                position();invalidate()
+            }
+            if(e.actionMasked==MotionEvent.ACTION_UP){
+                touchActive=false;lastInteraction=SystemClock.elapsedRealtime()
+                when{
+                    dragging->{
+                        dragging=false;model.recordDisplacement(initialX,initialY);saveAvoidance()
                         if(prefs().getBoolean("dock",false))model.moveTo(if(model.x<.5f)0f else 1f,model.y)
-                        model.release();saveBody()}
-                    else if(!moved){
-                        if(SystemClock.elapsedRealtime()-downAt>=650L){decide(Event.MANUAL_POSE);saveBody();poseNoticeUntil=SystemClock.elapsedRealtime()+1700L}
-                        else {
-                            val t=SystemClock.elapsedRealtime();if(t-lastTap in 1..350){handler.removeCallbacks(singleTap);lastTap=0;performClick()}
-                            else{lastTap=t;handler.postDelayed(singleTap,350)}
-                        }
+                        model.release();saveBody()
                     }
-                    touchActive=false;invalidate();return true
+                    moved->Unit
+                    held>=650L->{
+                        resetTaps();decide(Event.MANUAL_POSE);saveBody()
+                        poseNoticeUntil=SystemClock.elapsedRealtime()+1700L
+                    }
+                    taps.tap(e.eventTime)==TapSeries.Action.ESCAPE->breakFree()
+                    else->this@FloatingDigiService.handler.postDelayed(finishTaps,taps.delay)
                 }
-                MotionEvent.ACTION_CANCEL->{touchActive=false;model.release();return true}
+                invalidate()
             }
             return true
         }
         override fun performClick():Boolean{
-            super.performClick()
+            if(model.upset)return false
+            resetTaps();super.performClick()
             params?.let{chat.show(it.x,it.y,it.width)}
             return true
         }
@@ -294,7 +353,7 @@ class FloatingDigiService:Service(){
             val animate=DigiMemory.prefs(context).getBoolean("animation",true)
             val time=if(animate)SystemClock.elapsedRealtime()/1000.0 else 0.0
             val mood=model.mood
-            val sleep=mood==FloatingDigiModel.Mood.SLEEP||marker==Signal.REST&&mood!=FloatingDigiModel.Mood.DRAG
+            val sleep=!model.upset&&(mood==FloatingDigiModel.Mood.SLEEP||marker==Signal.REST&&mood!=FloatingDigiModel.Mood.DRAG)
             val lying=sleep||mood==FloatingDigiModel.Mood.LIE||model.manualPose==FloatingDigiModel.Pose.LIE
             val seated=mood==FloatingDigiModel.Mood.SIT||model.manualPose==FloatingDigiModel.Pose.SIT
             val laugh=mood==FloatingDigiModel.Mood.LAUGH
@@ -310,7 +369,7 @@ class FloatingDigiService:Service(){
             val bob=if(animate&&(joy||drag||play||running||laugh))abs(sin(time*(if(drag)19 else if(running)13 else 8))).toFloat()*(if(play)6f else 4f) else 0f
             if(!hidden){paint.color=0x48101722; c.drawOval(if(lying)13f else 20f,44f,if(lying)55f else 48f,48f,paint)}
             c.save();c.translate(if(hidden)if(model.x<.5f)18f else 50f else 34f,if(hidden)53f else 46f-bob)
-            if(hidden)c.scale(.68f,.68f)
+            if(hidden){c.translate(if(model.x<.5f)-12f else 12f,0f);c.scale(.68f,.68f)}
             if(!model.facingRight)c.scale(-1f,1f)
             if(curious&&animate)c.rotate(-5f,0f,-10f)
             if(drag&&animate)c.rotate(sin(time*17).toFloat()*13f,0f,-10f)
@@ -343,7 +402,7 @@ class FloatingDigiService:Service(){
                     paint.typeface=Typeface.MONOSPACE;paint.textSize=11f;paint.color=0xff17241d.toInt()
                     c.drawRect(18f,1f,50f,15f,paint);paint.color=ink;c.drawText("jiji",21f,12f,paint)
                 }
-                annoyed->{
+                annoyed||drag&&shakes.warning->{
                     val red=0xfff1a087.toInt()
                     r(c,43f,7f,2f,6f,red);r(c,38f,8f,3f,2f,red)
                     r(c,46f,8f,4f,2f,red);r(c,43f,15f,2f,2f,red)
@@ -383,7 +442,7 @@ class FloatingDigiService:Service(){
                 }
                 drag||curious->{r(c,48f,7f,2f,6f,ink);r(c,48f,15f,2f,2f,ink)}
             }
-            if(signals&&!sleep&&!hidden&&!drag&&!laugh&&!annoyed&&!joy&&!curious&&!model.wantsPats&&marker.mark.isNotEmpty()){
+            if(signals&&!model.upset&&!sleep&&!hidden&&!drag&&!laugh&&!annoyed&&!joy&&!curious&&!model.wantsPats&&marker.mark.isNotEmpty()){
                 val tint=when(marker){
                     Signal.INVITE->0xffffcf78.toInt()
                     Signal.REST->0xffc1c7ff.toInt()
