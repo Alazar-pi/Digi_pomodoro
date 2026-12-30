@@ -1,12 +1,16 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <application android:allowBackup="false" android:usesCleartextTraffic="false" android:label="Digi" android:icon="@mipmap/ic_launcher" android:theme="@android:style/Theme.Material.NoActionBar" android:supportsRtl="true">
+        <receiver android:name="com.francorolhaiser.digi.phone.DigiWidget" android:exported="false" android:label="Digi"><intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter><meta-data android:name="android.appwidget.provider" android:resource="@xml/digi_widget"/></receiver>
+        <service android:name="com.francorolhaiser.digi.phone.brain.ModelJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true"/>
         <uses-native-library android:name="libvndksupport.so" android:required="false"/>
         <uses-native-library android:name="libOpenCL.so" android:required="false"/>
         <activity android:name="com.francorolhaiser.digi.phone.PhoneActivity" android:exported="true" android:launchMode="singleTop">
@@ -22,3 +26,4 @@
         </service>
     </application>
 </manifest>
+

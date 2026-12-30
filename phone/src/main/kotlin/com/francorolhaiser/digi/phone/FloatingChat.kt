@@ -36,15 +36,16 @@ internal class FloatingChat(private val c:Context,private val wm:WindowManager){
     private var generation=0
     val open get()=panel!=null
     private fun dp(n:Int)=(n*c.resources.displayMetrics.density+.5f).toInt()
-    private fun shape(fill:Int,r:Int)=GradientDrawable().apply{setColor(fill);cornerRadius=dp(r).toFloat();setStroke(dp(2),Color.BLACK)}
-    private fun label(text:String,size:Float)=TextView(c).apply{this.text=text;textSize=size;setTextColor(Color.BLACK)}
-    private fun button(text:String,action:()->Unit)=Button(c).apply{this.text=text;setTextColor(Color.BLACK);textSize=12f;isAllCaps=false;minWidth=0;minimumWidth=0;minHeight=dp(46);setPadding(dp(5),dp(6),dp(5),dp(6));background=shape(0xffdce9dc.toInt(),14);setOnClickListener{last=SystemClock.elapsedRealtime();action()}}
+    private fun shape(fill:Int,r:Int)=GradientDrawable().apply{setColor(fill);cornerRadius=dp(r).toFloat();setStroke(dp(1),0xff39444c.toInt())}
+    private fun label(text:String,size:Float)=TextView(c).apply{this.text=text;textSize=size;setTextColor(0xfff4f4f0.toInt())}
+    private fun button(text:String,action:()->Unit)=Button(c).apply{this.text=text;setTextColor(0xfff4f4f0.toInt());textSize=12f;isAllCaps=false;minWidth=0;minimumWidth=0;minHeight=dp(48);setPadding(dp(5),dp(6),dp(5),dp(6));background=shape(0xff252b35.toInt(),14);setOnClickListener{last=SystemClock.elapsedRealtime();action()}}
     private fun expand(){
         val target=if(LocalBrain.hasModel(c))1 else 2
+        if(draft.isNotBlank())com.francorolhaiser.digi.phone.memory.DigiMemory.prefs(c).edit().putString("handoff",draft).apply()
         try{
             c.startActivity(Intent(c,PhoneActivity::class.java).putExtra("panel",target)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-            close()
+            draft="";close()
         }catch(e:Exception){setResponse("Abre Digi desde la notificación.")}
     }
     private fun refresh(){
@@ -74,7 +75,7 @@ internal class FloatingChat(private val c:Context,private val wm:WindowManager){
         if(open){close();return}
         val bounds=if(android.os.Build.VERSION.SDK_INT>=30)wm.currentWindowMetrics.bounds else android.graphics.Rect(0,0,c.resources.displayMetrics.widthPixels,c.resources.displayMetrics.heightPixels)
         val width=dp(340).coerceAtMost((bounds.width()-dp(16)).coerceAtLeast(dp(160)))
-        val root=LinearLayout(c).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(10),dp(8),dp(10),dp(8));background=shape(0xfffffbed.toInt(),20);elevation=dp(6).toFloat()}
+        val root=LinearLayout(c).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(10),dp(8),dp(10),dp(8));background=shape(0xff15171b.toInt(),20);elevation=dp(6).toFloat()}
         val header=LinearLayout(c).apply{gravity=Gravity.CENTER_VERTICAL}
         val name=label("",13f).apply{setTypeface(null,android.graphics.Typeface.BOLD);maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END}
         heading=name
@@ -94,8 +95,8 @@ internal class FloatingChat(private val c:Context,private val wm:WindowManager){
         options.addView(button("Posponer"){resolve(false)},LinearLayout.LayoutParams(0,-2,1f).apply{leftMargin=dp(6)})
         inviteRow=options;root.addView(options)
         val edit=EditText(c).apply{
-            hint="Escribe aquí";setHintTextColor(0xff666666.toInt());setTextColor(Color.BLACK);textSize=15f
-            setSingleLine(false);maxLines=2;filters=arrayOf(android.text.InputFilter.LengthFilter(500));setText(draft);setSelection(length());background=shape(0xfff7f7f7.toInt(),9);setPadding(dp(8),dp(6),dp(8),dp(6))
+            hint="Escribe aquí";setHintTextColor(0xffa9b4c2.toInt());setTextColor(0xfff4f4f0.toInt());textSize=15f
+            setSingleLine(false);maxLines=2;filters=arrayOf(android.text.InputFilter.LengthFilter(500));setText(draft);setSelection(length());background=shape(0xff0c0f13.toInt(),9);setPadding(dp(8),dp(6),dp(8),dp(6))
             addTextChangedListener(object:android.text.TextWatcher{
                 override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
                 override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){draft=s?.toString().orEmpty();last=SystemClock.elapsedRealtime()}
@@ -105,7 +106,7 @@ internal class FloatingChat(private val c:Context,private val wm:WindowManager){
         input=edit;root.addView(edit,LinearLayout.LayoutParams(-1,-2))
         val controls=LinearLayout(c)
         controls.addView(button("Micrófono"){voice()},LinearLayout.LayoutParams(0,-2,1f))
-        val submit=button("Enviar"){submit()}.apply{isEnabled=!pending;background=shape(0xffbde7ac.toInt(),14)}
+        val submit=button("Enviar"){submit()}.apply{isEnabled=!pending;background=shape(0xff79e2b3.toInt(),14);setTextColor(0xff081611.toInt())}
         send=submit;controls.addView(submit,LinearLayout.LayoutParams(0,-2,1f).apply{leftMargin=dp(6)});root.addView(controls,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5)})
         root.addView(label("Voz: usa el reconocimiento del teléfono (puede requerir Internet).",11f))
         snapshot="";refresh()
@@ -120,7 +121,7 @@ internal class FloatingChat(private val c:Context,private val wm:WindowManager){
                     lineTo(cx,if(above)height.toFloat() else 0f)
                     lineTo(cx+dp(12),if(above)0f else height.toFloat());close()
                 }
-                val paint=android.graphics.Paint(3).apply{color=Color.BLACK;style=android.graphics.Paint.Style.FILL}
+                val paint=android.graphics.Paint(3).apply{color=0xff15171b.toInt();style=android.graphics.Paint.Style.FILL}
                 canvas.drawPath(path,paint)
             }
         }
@@ -143,7 +144,12 @@ internal class FloatingChat(private val c:Context,private val wm:WindowManager){
             tail.visibility=if(focused)View.GONE else View.VISIBLE
             if(open)runCatching{wm.updateViewLayout(wrapper,p)}
         }
-        try{wm.addView(wrapper,p);panel=wrapper;wrapper.requestFocus();last=SystemClock.elapsedRealtime();generation++}
+        try{wm.addView(wrapper,p);panel=wrapper
+            if(com.francorolhaiser.digi.phone.memory.DigiMemory.prefs(c).getBoolean("animation",true)){
+                wrapper.alpha=0f;wrapper.translationY=dp(if(above)6 else -6).toFloat()
+                wrapper.animate().alpha(1f).translationY(0f).setDuration(150).start()
+            }
+            wrapper.requestFocus();last=SystemClock.elapsedRealtime();generation++}
         catch(e:Exception){input=null;response=null;send=null;scroll=null}
     }
     private fun setResponse(s:String){response?.text=s;scroll?.post{scroll?.scrollTo(0,0)}}

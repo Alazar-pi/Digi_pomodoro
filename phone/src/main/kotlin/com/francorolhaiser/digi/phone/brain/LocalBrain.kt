@@ -30,7 +30,7 @@ internal object LocalBrain {
     private val generation=AtomicLong(0)
     private var engine:Engine?=null
     @Volatile private var cachedStore:BrainStore?=null
-    private var loadedPath=""
+    @Volatile private var loadedPath=""
     private var lastUse=0L
     @Volatile var status="Sin modelo";private set
     @Volatile var instinct="En espera";private set
@@ -43,9 +43,10 @@ internal object LocalBrain {
     private const val WEB_ENDPOINT="https://es.wikipedia.org/w/api.php"
     private fun dir(c:Context)=File(c.filesDir,StorageContract.MODEL_DIRECTORY).apply{mkdirs()}
     private fun internalModel(c:Context)=File(dir(c),"model.litertlm")
-    private fun model(c:Context):File = if(ModelDownload.selected(c))ModelDownload.externalModel(c)?.takeIf{it.isFile}?:internalModel(c) else internalModel(c)
+    private fun model(c:Context):File = if(ModelDownload.selected(c))ModelDownload.externalModel(c)?.takeIf{it.length()==MODEL_SIZE}?:internalModel(c) else internalModel(c)
     @Volatile var downloadStatus="";private set
-    fun downloading(c:Context)=ModelDownload.id(c)>0
+    fun loaded(c:Context)=loadedPath.isNotEmpty()&&loadedPath==model(c).absolutePath
+    fun downloading(c:Context)=ModelDownload.id(c)>0||with(LibraryModels){ModelDownload.running(c)}
     fun hasModel(c:Context)=model(c).isFile&&model(c).length()>1024
     fun modelSize(c:Context)=model(c).takeIf{it.isFile}?.length()?:0L
     fun isBusy()=busy.get()
@@ -260,7 +261,10 @@ internal object LocalBrain {
         val ctx=c.applicationContext
         refreshQwen(ctx)
         refreshTrainWeights(ctx)
-        if(!downloading(ctx)){downloadStatus=ModelDownload.message(ctx);return}
+        if(ModelDownload.id(ctx)<=0){
+            downloadStatus=with(LibraryModels){if(ModelDownload.running(ctx))ModelDownload.state(ctx) else ModelDownload.message(ctx)}
+            return
+        }
         if(busy.get())return
         submit({token->
             val snapshot=ModelDownload.snapshot(ctx)?:return@submit

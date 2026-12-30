@@ -1,0 +1,4 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/widget_root" android:orientation="vertical" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#15171B">
+<ImageView android:id="@+id/habitat" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:scaleType="fitCenter" android:contentDescription="Digi"/>
+<TextView android:id="@+id/caption" android:layout_width="match_parent" android:layout_height="36dp" android:gravity="center" android:textColor="#79E2B3" android:maxLines="1" android:textSize="14sp"/>
+</LinearLayout>

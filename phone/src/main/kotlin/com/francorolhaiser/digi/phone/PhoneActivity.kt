@@ -1,6 +1,7 @@
 package com.francorolhaiser.digi.phone
 
 import android.Manifest
+import com.francorolhaiser.digi.phone.brain.*
 import com.francorolhaiser.digi.phone.brain.Style
 import com.francorolhaiser.digi.phone.brain.TrainWeights
 import com.francorolhaiser.digi.phone.brain.Qwen
@@ -31,12 +32,14 @@ import java.util.Date
 /** Configuration and inspection only; the phone itself is Digi's habitat. */
 class PhoneActivity:Activity(){
     companion object { @Volatile internal var visible=false }
-    private val bg=0xff101416.toInt()
-    private val card=0xff1b2224.toInt()
-    private val ink=0xfff1f5f1.toInt()
-    private val secondary=0xffa9bbb4.toInt()
-    private val accent=0xffc4e8b7.toInt()
-    private val dark=0xff16251b.toInt()
+    private val themeIndex by lazy { DigiMemory.prefs(this).getInt("theme",0).coerceIn(0,2) }
+    private val light get()=themeIndex==1
+    private val bg get()=when(themeIndex){1->0xffedf1f4.toInt();2->Color.BLACK;else->0xff08090b.toInt()}
+    private val card get()=if(light)Color.WHITE else 0xff15171b.toInt()
+    private val ink get()=if(light)0xff101821.toInt() else 0xfff4f4f0.toInt()
+    private val secondary get()=if(light)0xff465565.toInt() else 0xffabb5c3.toInt()
+    private val accent get()=if(light)0xff09634d.toInt() else 0xff79e2b3.toInt()
+    private val dark get()=if(light)Color.WHITE else 0xff0c1917.toInt()
     private lateinit var root:LinearLayout
     private lateinit var status:TextView
     private lateinit var start:Button
@@ -73,7 +76,7 @@ class PhoneActivity:Activity(){
     private fun route(i:Intent?){
         val target=i?.getIntExtra("panel",-1)?:-1
         if(target in 0..3){
-            if(target==2)expanded.add("Cerebro local")
+            if(target==2)expanded.add("Biblioteca de modelos")
             i?.removeExtra("panel")
             go(target)
         }
@@ -103,6 +106,8 @@ class PhoneActivity:Activity(){
     private lateinit var explorerStatus:TextView
     private lateinit var brainStatus:TextView
     private lateinit var brainDiary:TextView
+    private lateinit var paths:LinearLayout
+    private var recipeStamp=""
     private lateinit var brainSkills:TextView
     private lateinit var brainInvite:TextView
     private lateinit var brainWeb:TextView
@@ -125,7 +130,7 @@ class PhoneActivity:Activity(){
         label(text,size,color,bold).also{addView(it,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})}
     private fun button(text:String,primary:Boolean=false,action:()->Unit)=Button(this).apply{
         this.text=text;isAllCaps=false;textSize=14f;setTextColor(if(primary)dark else ink)
-        background=surface(if(primary)accent else 0xff2a3534.toInt(),10);minHeight=dp(48);setPadding(dp(12),dp(8),dp(12),dp(8))
+        background=surface(if(primary)accent else if(light)0xffe1e8ee.toInt() else 0xff242a33.toInt(),10);minHeight=dp(48);setPadding(dp(12),dp(8),dp(12),dp(8))
         setOnClickListener{action()}
     }
     private fun LinearLayout.addButton(text:String,primary:Boolean=false,action:()->Unit):Button=
@@ -135,8 +140,11 @@ class PhoneActivity:Activity(){
         parent.addView(this,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(13)})
     }
     override fun onCreate(saved:Bundle?){
+        if(light)setTheme(android.R.style.Theme_Material_Light_NoActionBar)
         super.onCreate(saved);window.statusBarColor=bg;window.navigationBarColor=bg
+        if(light)window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         DigiMemory.identity(this)
+        LibraryModels.reconcile(this)
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         tab=saved?.getInt("tab")?:3
         draft=saved?.getString("draft").orEmpty()
@@ -160,16 +168,17 @@ class PhoneActivity:Activity(){
         subtitle.tag=installedVersion
         header.addView(head,LinearLayout.LayoutParams(0,-2,1f));page.addView(header)
         val nav=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
-        for((i,t) in listOf(3 to "Inicio",1 to "Chat",2 to "Mente",0 to "Ajustes")){
+        for((i,t) in listOf(3 to "Inicio",1 to "Chat",2 to "Mente",0 to "Sistema")){
             val item=button(t,tab==i){if(tab!=i)go(i) else pageScroll.smoothScrollTo(0,0)}
             item.setPadding(dp(2),0,dp(2),0);item.textSize=13f;item.isSelected=tab==i
             nav.addView(item,LinearLayout.LayoutParams(0,-2,1f).apply{rightMargin=dp(if(i==0)0 else 4)})
         }
-        page.addView(nav,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10);bottomMargin=dp(14)})
+        
         val scroll=ScrollView(this).apply{isFillViewport=true}
         root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         pageScroll=scroll;scroll.addView(root);page.addView(scroll,LinearLayout.LayoutParams(-1,0,1f));setContentView(page)
         when(tab){0->home();1->chat();2->brain();else->diagnostic()}
+        page.addView(nav,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
         refreshStatus()
         val initial=offsets[tab]
         if(tab!=1)scroll.post{scroll.scrollTo(0,initial)}
@@ -183,6 +192,18 @@ class PhoneActivity:Activity(){
             setOnCheckedChangeListener{_,on->DigiMemory.prefs(this@PhoneActivity).edit().putBoolean("animation",on).apply()}}
         control.addView(animation)
         val prefs=DigiMemory.prefs(this)
+        for((key,title) in listOf("discreet" to "Transparencia discreta","dock" to "Acoplar al borde al soltar","haptic" to "Vibración al acariciar","sound" to "Sonido breve al acariciar")){
+            control.addView(Switch(this).apply{
+                text=title;minHeight=dp(48);setTextColor(ink);isChecked=prefs.getBoolean(key,key=="haptic")
+                setOnCheckedChangeListener{_,on->prefs.edit().putBoolean(key,on).apply()}
+            })
+        }
+        val themes=arrayOf("Oscuro","Claro","Negro AMOLED")
+        control.addButton("Tema · "+themes[themeIndex]){
+            AlertDialog.Builder(this).setTitle("Tema del panel").setSingleChoiceItems(themes,themeIndex){dialog,i->
+                prefs.edit().putInt("theme",i).apply();dialog.dismiss();recreate()
+            }.show()
+        }
         val sizes=listOf(56,72,88)
         val names=arrayOf("Pequeño","Mediano","Grande")
         fun sizeIndex()=sizes.indexOf(overlaySize(prefs.getInt("pet_size",56)))
@@ -208,6 +229,16 @@ class PhoneActivity:Activity(){
         usageStatus=settings.addText("",13f,secondary)
         settings.addButton("Permiso de uso"){openUsageSettings()}
         settings.addButton("Ver tiempo de hoy"){showUsage()}
+        settings.addButton("Ocultar Digi en aplicaciones"){
+            val previous=prefs.getStringSet("hiddenApps",emptySet()).orEmpty()
+            val names=(previous+DigiUsage.today(this).map{it.first}).distinct().sorted()
+            if(names.isEmpty()){noticeResult("Se necesitan aplicaciones recientes con el registro de uso activo.");return@addButton}
+            val chosen=previous.toMutableSet()
+            AlertDialog.Builder(this).setTitle("Ocultar mientras estén abiertas")
+                .setMultiChoiceItems(names.map{DigiUsage.label(this,it)}.toTypedArray(),BooleanArray(names.size){names[it] in previous}){_,i,on->
+                    if(on)chosen.add(names[i])else chosen.remove(names[i])
+                }.setPositiveButton("Guardar"){_,_->prefs.edit().putStringSet("hiddenApps",chosen).apply()}.setNegativeButton("Cancelar",null).show()
+        }
         settings.addButton("Borrar registro de uso"){AlertDialog.Builder(this).setTitle("¿Borrar tiempos registrados?")
             .setMessage("No se borrará la identidad ni la memoria de Digi.").setNegativeButton("Cancelar",null)
             .setPositiveButton("Borrar"){_,_->DigiUsage.clear(this);Toast.makeText(this,"Registro borrado",Toast.LENGTH_SHORT).show()}.show()}
@@ -215,6 +246,13 @@ class PhoneActivity:Activity(){
         id.addButton("Cambiar nombre"){val e=EditText(this).apply{setSingleLine(true);setText(DigiMemory.identity(this@PhoneActivity).name)}
             AlertDialog.Builder(this).setTitle("Nombre").setView(e).setNegativeButton("Cancelar",null)
                 .setPositiveButton("Guardar"){_,_->DigiMemory.rename(this,e.text.toString());render()}.show()}
+        id.addText("Copia local de identidad, recuerdos y diario. El JSON contiene información personal sin cifrar. Guárdalo en un lugar privado.",13f,secondary)
+        id.addButton("Guardar copia de recuerdos"){
+            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="application/json";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"Digi-recuerdos.json")},71)
+        }
+        id.addButton("Restaurar recuerdos"){
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="application/json";addCategory(Intent.CATEGORY_OPENABLE)},72)
+        }
         id.addButton("Créditos del sprite"){val license=assets.open("digi/chromium-trex-LICENSE.txt").bufferedReader().use{it.readText()}
             AlertDialog.Builder(this).setTitle("Créditos y licencia").setMessage(license).setPositiveButton("Cerrar",null).show()}
     }
@@ -253,8 +291,13 @@ class PhoneActivity:Activity(){
         AlertDialog.Builder(this).setTitle("Tiempo de uso de hoy").setMessage(rows).setPositiveButton("Cerrar",null).show()
     }
     private fun chat(){
+        val handoff=DigiMemory.prefs(this).getString("handoff","").orEmpty()
+        if(handoff.isNotBlank()){
+            draft=listOf(draft,handoff).filter{it.isNotBlank()}.joinToString("\n")
+            DigiMemory.prefs(this).edit().remove("handoff").apply()
+        }
         currentChat=pageBox.addText("",13f,accent)
-        if(!LocalBrain.hasModel(this))root.addButton("Configurar modelo en Mente"){expanded.add("Cerebro local");go(2)}
+        if(!LocalBrain.hasModel(this))root.addButton("Configurar modelo en Mente"){expanded.add("Biblioteca de modelos");go(2)}
         chatLog=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         root.addView(chatLog);lastChatSnapshot=""
         val bar=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
@@ -314,7 +357,7 @@ class PhoneActivity:Activity(){
             val view=chatLog.addText(role+"\n"+original,14f,if(role=="Tú")ink else accent)
             val mine=role=="Tú"
             view.setPadding(dp(14),dp(10),dp(14),dp(12))
-            view.background=surface(if(mine)0xff263c39.toInt() else card,17)
+            view.background=surface(if(mine&&light)0xffd8f3e8.toInt() else if(mine)0xff263c39.toInt() else card,17)
             view.textSize=16f
             (view.layoutParams as LinearLayout.LayoutParams).apply{if(mine)leftMargin=dp(34) else rightMargin=dp(34)}
             val prev=rows.getOrNull(i-1)
@@ -337,33 +380,88 @@ class PhoneActivity:Activity(){
         Toast.makeText(this,error?:"Operación terminada",Toast.LENGTH_LONG).show()
         if(tab==2)refreshBrain()
     }
+    private lateinit var chart:ActivityChart
+    private lateinit var habitat:Habitat
+    private val modelUpdates=mutableListOf<()->Unit>()
+    private fun library()=with(LibraryModels){
+        modelUpdates.clear()
+        val c=this@PhoneActivity
+        val box=section(root)
+        box.addText("Biblioteca de modelos",19f,ink,true)
+        box.addText("Para conversar instala Gemma. Los otros dos archivos son opcionales.",14f,secondary)
+        box.addView(Switch(c).apply{
+            text="Solo Wi-Fi";minHeight=dp(48);setTextColor(ink);isChecked=wifi(c)
+            setOnCheckedChangeListener{_,on->
+                prefs(c).edit().putBoolean("wifi",on).apply()
+                for(t in all)if(t.running(c))t.schedule(c)
+            }
+        })
+        box.addText("Al desactivar «Solo Wi-Fi» se permiten datos móviles. Las descargas iniciadas en 0.6 siguen bajo control de Android.",12f,secondary)
+        for((i,t) in all.withIndex()){
+            box.addText(listOf("Gemma 4 E2B   /   Conversar","Qwen3 0.6B   /   Explorar","Qwen3 LoRA   /   Aprender")[i],16f,ink,true)
+            val detail=box.addText("",13f,secondary)
+            val bar=ProgressBar(c,null,android.R.attr.progressBarStyleHorizontal).apply{
+                max=100;progressTintList=android.content.res.ColorStateList.valueOf(listOf(accent,0xff79a8ff.toInt(),0xffb59aff.toInt())[i])
+            }
+            box.addView(bar,LinearLayout.LayoutParams(-1,dp(10)).apply{bottomMargin=dp(8)})
+            val act=button("Descargar",true){
+                when{
+                    t.id(c)>0->AlertDialog.Builder(c).setTitle("¿Cancelar descarga anterior?").setMessage("Android puede eliminar el progreso de esta descarga.").setNegativeButton("Volver",null).setPositiveButton("Cancelar descarga"){_,_->t.cancel(c)}.show()
+                    t.running(c)->t.pause(c)
+                    else->t.schedule(c)
+                }
+                refreshBrain()
+            }
+            val clear=button("Descartar"){
+                AlertDialog.Builder(c).setTitle("¿Borrar el archivo parcial?").setMessage("Se perderá el progreso de "+t.label+".").setNegativeButton("Volver",null).setPositiveButton("Descartar"){_,_->
+                    if(!t.running(c)&&t.id(c)<=0){
+                        if(t.file(c)?.delete()==true)t.note(c,"Sin instalar")
+                        refreshBrain()
+                    }
+                }.show()
+            }
+            pair(box,act,clear)
+            modelUpdates.add{
+                val old=t.id(c)>0
+                val ready=t.installed(c)
+                val bytes=t.bytes(c)
+                val percent=TransferRules.percent(bytes,t.size)
+                bar.progress=percent
+                val state=when{
+                    old->"En Android · "+when(i){0->LocalBrain.downloadStatus;1->LocalBrain.qStatus;else->LocalBrain.trainStatus}
+                    ready->if(i==0&&LocalBrain.loaded(c))"En memoria" else "Instalado"
+                    else->t.state(c)
+                }
+                detail.text=if(old)state else "$state  ·  $percent %\n${bytes/1000000} de ${t.size/1000000} MB"
+                act.visibility=if(ready&&!old)View.GONE else View.VISIBLE
+                act.text=when{old->"Cancelar";t.running(c)->"Pausar";bytes==t.size->"Verificar";bytes>0->"Reanudar";else->"Descargar"}
+                clear.visibility=if(!ready&&!old&&!t.running(c)&&bytes>0)View.VISIBLE else View.GONE
+            }
+        }
+        box.addButton("Exportar modelo instalado"){
+            val installed=all.filter{it.installed(c)}
+            if(installed.isEmpty()){noticeResult("No hay modelos de la biblioteca instalados.");return@addButton}
+            AlertDialog.Builder(c).setTitle("Guardar una copia").setItems(installed.map{it.label}.toTypedArray()){_,i->
+                val t=installed[i]
+                startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="application/octet-stream";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,t.FINAL)},80+all.indexOf(t))
+            }.show()
+        }
+        fold(box,!LocalBrain.hasModel(c)||all.any{it.running(c)||it.id(c)>0})
+    }
     private fun brain(){
         val store=LocalBrain.store(this)
+        library()
         val model=section(root);model.addText("Cerebro local",21f,ink,true)
         brainStatus=model.addText("",14f,secondary)
-        model.addButton("Descargar Gemma 4 E2B (2,58 GB)",true){
-            AlertDialog.Builder(this).setTitle("Descargar el modelo")
-                .setMessage("Gemma 4 E2B IT, licencia Apache 2.0. Recomendamos Wi-Fi y al menos 8 GB de RAM según la configuración de referencia de Google. Android gestionará la descarga aun con pantalla apagada. Puede consumir datos móviles; recomendamos Wi-Fi. El archivo se verifica antes de seleccionar el nuevo modelo.")
-                .setNegativeButton("Cancelar",null).setPositiveButton("Descargar"){_,_->
-                    if(!LocalBrain.download(this,::noticeResult))Toast.makeText(this,"Cerebro ocupado",Toast.LENGTH_SHORT).show()
-                }.show()
-        }
         model.addButton("Importar modelo .litertlm"){if(LocalBrain.isBusy()){Toast.makeText(this,"Cerebro ocupado",Toast.LENGTH_SHORT).show();return@addButton}
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE)},62)}
         val gpu=Switch(this).apply{text="Usar GPU (experimental)";setTextColor(ink);isChecked=store.flag("gpu")
             setOnCheckedChangeListener{v,on->if(!LocalBrain.changeBackend(this@PhoneActivity,on)){v.setOnCheckedChangeListener(null);v.isChecked=!on;Toast.makeText(this@PhoneActivity,"Cerebro ocupado; vuelve a abrir esta pantalla",Toast.LENGTH_SHORT).show()}}}
         model.addView(gpu)
-        model.addButton("Cancelar descarga de Gemma"){if(!LocalBrain.cancelDownload(this))Toast.makeText(this,"No hay descarga en curso",Toast.LENGTH_SHORT).show();refreshBrain()}
         model.addButton("Detener procesamiento cognitivo"){LocalBrain.enable(this,false);render()}
         val explorer=section(root)
         explorer.addText("Exploración con herramientas",18f,ink,true)
         explorerStatus=explorer.addText("",14f,secondary)
-        explorer.addButton("Descargar Qwen3 0.6B · 614 MB",true){
-            AlertDialog.Builder(this).setTitle("Qwen3 para exploración local")
-                .setMessage("Descarga independiente de Gemma. Android puede usar datos móviles. Qwen se usa para inferencia, sin entrenamiento de sus pesos.")
-                .setNegativeButton("Cancelar",null).setPositiveButton("Descargar"){_,_->LocalBrain.fetchQwen(this)}.show()
-        }
-        explorer.addButton("Cancelar descarga de Qwen"){LocalBrain.cancelQwen(this);refreshBrain()}
         explorer.addView(Switch(this).apply{
             text="Usar Qwen en ciclos autónomos";setTextColor(ink);isChecked=store.flag("q_auto",true)
             setOnCheckedChangeListener{_,v->store.flag("q_auto",v,true)}
@@ -397,11 +495,6 @@ class PhoneActivity:Activity(){
         instincts.addButton("Despertar"){LocalBrain.wake(this);refreshBrain()}
         val learning=section(root);learning.addText("Aprendizaje durante el descanso",18f,ink,true)
         learning.addText("Qwen3 LoRA experimental · ARM64. Entrena la selección de herramientas sobre pasos verificados. Usa pesos SafeTensors independientes de Qwen LiteRT. El estilo tiene su propio interruptor y adaptador.",13f,secondary)
-        learning.addButton("Descargar pesos de entrenamiento · 1,50 GB"){
-            AlertDialog.Builder(this).setTitle("Qwen3 para entrenamiento").setMessage("Descarga adicional. Puede usar datos móviles. Se recomienda Wi-Fi. Para aplicar el adaptador a las prácticas instala también Qwen3 de 614 MB.")
-                .setNegativeButton("Cancelar",null).setPositiveButton("Descargar"){_,_->LocalBrain.fetchTrainWeights(this)}.show()
-        }
-        learning.addButton("Cancelar descarga de pesos"){LocalBrain.cancelTrainWeights(this)}
         val train=Switch(this).apply{text="Aprender herramientas";setTextColor(ink);isChecked=store.flag("learning",true)
             setOnCheckedChangeListener{_,on->store.flag("learning",on,true);refreshBrain()}}
         learning.addView(train)
@@ -449,6 +542,8 @@ class PhoneActivity:Activity(){
         social.addButton("Posponer"){if(LocalBrain.resolveInvitation(this,false))refreshBrain()}
         val skill=section(root);skill.addText("Habilidades adquiridas",18f,ink,true)
         brainSkills=skill.addText("",13f,secondary)
+        paths=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        skill.addView(paths);recipeStamp=""
         skill.addButton("Probar habilidad adquirida"){
             val recipes=LocalBrain.store(this).recipes()
             if(recipes.isEmpty()){Toast.makeText(this,"Aún no hay una habilidad validada",Toast.LENGTH_SHORT).show();return@addButton}
@@ -471,12 +566,47 @@ class PhoneActivity:Activity(){
     }
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode in 80..82&&resultCode==RESULT_OK)data?.data?.let{uri->
+            val model=LibraryModels.all[requestCode-80]
+            Toast.makeText(this,"Exportando. Mantén Digi abierto hasta terminar.",Toast.LENGTH_LONG).show()
+            Thread{
+                val result=runCatching{
+                    requireNotNull(model.externalModel(applicationContext)).inputStream().use{src->
+                        requireNotNull(contentResolver.openOutputStream(uri,"wt")).use{out->check(src.copyTo(out,262144)==model.size)}
+                    }
+                }
+                runOnUiThread{noticeResult(if(result.isSuccess)"Modelo exportado" else "Exportación incompleta. Revisa el espacio disponible.")}
+            }.start()
+        }
+        if(requestCode in 71..72&&resultCode==RESULT_OK)data?.data?.let{uri->
+            Thread{
+                try{
+                    if(requestCode==71){
+                        Archive.save(applicationContext,uri)
+                        runOnUiThread{noticeResult("Copia guardada")}
+                    }else{
+                        val backup=Archive.read(applicationContext,uri)
+                        runOnUiThread{
+                            if(!isDestroyed&&!isFinishing){
+                                fun restore(identity:Boolean){
+                                    if(LocalBrain.isBusy()||FloatingDigiService.running){noticeResult("Detén a Digi y espera a que finalice su actividad antes de restaurar.");return}
+                                    runCatching{Archive.merge(this,backup,identity)}.onSuccess{render();noticeResult("Recuerdos restaurados")}.onFailure{noticeResult("No se pudo restaurar la copia")}
+                                }
+                                AlertDialog.Builder(this).setTitle("Copia de "+backup.getString("name")).setMessage("Se combinarán los registros y se conservarán los 256 recuerdos, 128 pendientes y 64 eventos más recientes. Restaurar la identidad también reemplaza el nombre, identificador y fecha de nacimiento.")
+                                    .setPositiveButton("Solo recuerdos"){_,_->restore(false)}.setNeutralButton("Incluir identidad"){_,_->restore(true)}.setNegativeButton("Cancelar",null).show()
+                            }
+                        }
+                    }
+                }catch(e:Exception){runOnUiThread{noticeResult("No se pudo leer o guardar la copia de Digi")}}
+            }.start()
+        }
         if(requestCode==62&&resultCode==RESULT_OK)data?.data?.let{uri->
             if(!LocalBrain.import(this,uri,::noticeResult))Toast.makeText(this,"Cerebro ocupado",Toast.LENGTH_SHORT).show()
         }
     }
     private fun refreshBrain(){
         if(!::brainStatus.isInitialized)return
+        modelUpdates.forEach{it()}
         val s=LocalBrain.store(this)
         explorerStatus.text=(if(Qwen.ready(this))"Qwen3 · archivo verificado" else LocalBrain.qStatus.ifBlank{Qwen.message(this).ifBlank{"Qwen3 no instalado"}})+"\n\nMemoria de trabajo\n"+s.text("work","Sin pruebas registradas")
         brainStatus.text=listOf(if(LocalBrain.hasModel(this))"Modelo: "+s.text("model_name","Importado")+" · "+(LocalBrain.modelSize(this)/1_000_000)+" MB" else "Sin modelo instalado",
@@ -497,20 +627,38 @@ class PhoneActivity:Activity(){
         }
         brainInvite.text=s.text("invite").ifBlank{"Sin invitación pendiente."}
         brainWeb.text=s.text("web_query").ifBlank{"Sin consulta propuesta."}+"\n"+s.text("web_goal")
-        brainSkills.text=s.recipes().joinToString("\n\n"){it.challenge+" · "+it.steps.joinToString(" → ")+" · "+RecipeLab.verify(it).let{v->"${v.passed}/${v.total} pruebas"}}.ifBlank{"Explora para desbloquear procedimientos comprobados."}
+        val learned=s.recipes()
+        brainSkills.text=if(learned.isEmpty())"Explora para desbloquear procedimientos comprobados." else "Procedimientos validados · "+learned.size
+        val stamp=learned.joinToString{it.id+it.steps.joinToString()}
+        if(recipeStamp!=stamp){
+            recipeStamp=stamp;paths.removeAllViews()
+            for(recipe in learned){
+                val node=section(paths)
+                node.addText(recipe.challenge,15f,ink,true)
+                val check=RecipeLab.verify(recipe)
+                node.addText("${check.passed} de ${check.total} pruebas superadas",13f,accent)
+                recipe.steps.forEachIndexed{i,step->node.addText("${i+1}   ·   $step",13f,secondary)}
+                fold(node)
+            }
+        }
         brainDiary.text=s.rows("diary",20).asReversed().joinToString("\n\n"){it.optString("kind")+" · "+it.optString("text")}.ifBlank{"Aún no hay experiencias registradas."}
     }
     private fun idName()=DigiMemory.identity(this).name
     private fun diagnostic(){
         val overview=section(root)
-        overview.background=surface(0xff192e2c.toInt(),20,0xff37534b.toInt())
+        overview.background=surface(if(light)card else 0xff12171e.toInt(),20,if(light)0xffdbe3e8.toInt() else 0xff2b353d.toInt())
+        habitat=Habitat(this).apply{
+            contentDescription="Abrir la conversación de Digi"
+            setOnClickListener{if(LocalBrain.hasModel(this@PhoneActivity))go(1) else {expanded.add("Biblioteca de modelos");go(2)}}
+        }
+        overview.addView(habitat,LinearLayout.LayoutParams(-1,dp(154)).apply{bottomMargin=dp(14)})
         summary=overview.addText("",23f,accent,true)
         activityLine=overview.addText("",15f,ink)
         contextLine=overview.addText("",14f,secondary)
         contextAction=button("",true){
             val store=LocalBrain.store(this)
             when{
-                !LocalBrain.hasModel(this)->{expanded.add("Cerebro local");offsets[2]=0;go(2)}
+                !LocalBrain.hasModel(this)->{expanded.add("Biblioteca de modelos");offsets[2]=0;go(2)}
                 store.text("invite").isNotBlank()->{
                     if(LocalBrain.resolveInvitation(this,true))go(1) else noticeResult("Digi está ocupado")
                 }
@@ -526,7 +674,16 @@ class PhoneActivity:Activity(){
         }
         pair(overview,petAction,sleepAction)
         overview.addText("Un toque para mimarlo · Dos para conversar\nArrastra para moverlo · Mantén pulsado para cambiar la postura",13f,secondary)
-        val events=section(root);events.addText("Actividad reciente",17f,ink,true)
+        val events=section(root);events.addText("Últimos 7 días",17f,ink,true)
+        chart=ActivityChart(this)
+        events.addView(chart,LinearLayout.LayoutParams(-1,dp(104)))
+        val legend=LinearLayout(this)
+        for((title,tint) in listOf("Explora" to 0xff79a8ff,"Social" to 0xff79e2b3,"Reposo" to 0xffb59aff,"Otros" to 0xffaebbc9)){
+            legend.addView(label(title,12f,if(light)when(title){"Explora"->0xff204e9f.toInt();"Social"->accent;"Reposo"->0xff6536ab.toInt();else->secondary}else tint.toInt()).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(0,dp(36),1f))
+        }
+        events.addView(legend)
+        events.addText("Eventos por día entre los últimos 64 registros",12f,secondary)
+        events.addText("Actividad reciente",17f,ink,true)
         recent=events.addText("",14f,secondary)
         val s=section(root);s.addText("Diagnóstico del dispositivo",18f,ink,true)
         diagnostics=s.addText("",14f,secondary)
@@ -546,7 +703,7 @@ class PhoneActivity:Activity(){
     private fun refreshStatus(){
         LocalBrain.refreshDownload(this)
         val state=LocalBrain.presence(this)
-        subtitle.text=state.title+"   ·   v"+subtitle.tag
+        subtitle.text=state.title+"   ·   "+when{LocalBrain.loaded(this)->"Modelo en memoria";LocalBrain.hasModel(this)->"Modelo local";else->"Configurar chat"}
         when(tab){
             0->{if(!::status.isInitialized)return
                 status.text=if(FloatingDigiService.running)"Activo · personaje flotante" else "Detenido"
@@ -556,6 +713,7 @@ class PhoneActivity:Activity(){
             1->populateChat()
             2->refreshBrain()
             3->{if(!::diagnostics.isInitialized)return
+                habitat.state=state;habitat.invalidate();chart.update()
                 val brain=LocalBrain.store(this)
                 val active=FloatingDigiService.running
                 val floating=active&&Settings.canDrawOverlays(this)
@@ -575,10 +733,10 @@ class PhoneActivity:Activity(){
                     "\nMemoria   ·   "+brain.rows("autobiography",256).size+" recuerdos   ·   "+brain.rows("memory_pending",128).size+" pendientes"
                 contextLine.text=when{
                     busy->LocalBrain.status
-                    !has->LocalBrain.downloadStatus.ifBlank{"Instala el modelo local para conversar."}
+                    !has->with(LibraryModels){if(ModelDownload.running(this@PhoneActivity))"Gemma · "+TransferRules.percent(ModelDownload.bytes(this@PhoneActivity),ModelDownload.size)+" % · "+ModelDownload.state(this@PhoneActivity) else LocalBrain.downloadStatus.ifBlank{"Instala el modelo local para conversar."}}
                     invite.isNotBlank()->invite
                     asleep->"Puedes despertarlo o enviarle un mensaje."
-                    else->"El chat y la viñeta comparten la conversación."
+                    else->brain.rows("diary",1).lastOrNull()?.optString("text")?.take(100)?:"Toca el paisaje para conversar."
                 }
                 contextAction.text=when{!has->"Configurar modelo";invite.isNotBlank()->"Aceptar y conversar";else->"Abrir chat"}
                 petAction.text=if(active)"Detener Digi" else "Mostrar Digi"

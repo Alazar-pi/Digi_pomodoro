@@ -135,7 +135,7 @@ class FloatingDigiService:Service(){
         val nx=(b.left+model.x*b.width()).roundToInt();val ny=(b.top+model.y*b.height()).roundToInt()
         val safeFlags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
         val flags=safeFlags or (if(model.hiding)WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0)
-        val alpha=if(model.hiding).64f else 1f
+        val alpha=if(model.hiding).64f else if(prefs().getBoolean("discreet",false)&&!touchActive&&!chat.open).72f else 1f
         val dimension=px(size.toFloat())
         val changed=p.width!=dimension||nx!=p.x||ny!=p.y||p.flags!=flags||p.alpha!=alpha
         p.width=dimension;p.height=dimension;p.x=nx;p.y=ny;p.flags=flags;p.alpha=alpha
@@ -194,7 +194,8 @@ class FloatingDigiService:Service(){
                 if(!screen&&!backgroundEnabled())LocalBrain.releaseIdle()
             }
             val sensitive=latestApp?.let{it=="com.android.settings"||it=="com.android.systemui"||it.contains("permissioncontroller")||it.contains("packageinstaller")}==true
-            val shouldShow=screen&&!sensitive&&Settings.canDrawOverlays(this@FloatingDigiService)
+            val filtered=latestApp?.let{prefs().getStringSet("hiddenApps",emptySet())?.contains(it)}==true
+            val shouldShow=screen&&!sensitive&&!filtered&&Settings.canDrawOverlays(this@FloatingDigiService)
             val dt=if(lastTick==0L)0f else ((now-lastTick)/1000f).coerceIn(0f,.15f);lastTick=now
             if(shouldShow){
                 if(now>=nextSignal){
@@ -235,18 +236,22 @@ class FloatingDigiService:Service(){
     }
     private inner class PetView(context:Context):View(context){
         private val paint=Paint().apply{isAntiAlias=false;isFilterBitmap=false;isDither=false}
-        private fun mask(name:String)=assets.open(name).use{input->
-            val b=BitmapFactory.decodeStream(input);val pixels=IntArray(b.width*b.height)
-            b.getPixels(pixels,0,b.width,0,0,b.width,b.height)
-            for(i in pixels.indices){val p=pixels[i];pixels[i]=if(Color.alpha(p)>0&&Color.red(p)<160)Color.WHITE else Color.TRANSPARENT}
-            Bitmap.createBitmap(pixels,b.width,b.height,Bitmap.Config.ARGB_8888).also{b.recycle()}
-        }
-        private val sheet=mask("digi/chromium-trex.png")
-        private val duck=mask("digi/chromium-trex-duck.png")
+        private val portrait=Portrait(context)
+        private val sheet=portrait.sheet
         private var poseNoticeUntil=0L
         private var downX=0f;private var downY=0f;private var initialX=0f;private var initialY=0f
         private var lastTap=0L
-        private val singleTap=Runnable{if(attached&&!chat.open)decide(Event.TOUCH)}
+        private val singleTap=Runnable{
+            if(attached&&!chat.open){
+                if(prefs().getBoolean("haptic",true))performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                if(prefs().getBoolean("sound",false))runCatching{
+                    val tone=android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC,18)
+                    android.os.Handler(Looper.getMainLooper()).postDelayed({tone.release()},220)
+                    tone.startTone(android.media.ToneGenerator.TONE_PROP_BEEP,80)
+                }
+                decide(Event.TOUCH)
+            }
+        }
         private var downAt=0L;private var moved=false;private var dragging=false
         init{contentDescription="Digi flotante. Toca dos veces para conversar, una vez para mimarlo, arrastra para moverlo o mantén pulsado para sentarlo, acostarlo o dejarlo libre.";isClickable=true}
         override fun onTouchEvent(e:MotionEvent):Boolean{
@@ -261,7 +266,9 @@ class FloatingDigiService:Service(){
                     return true
                 }
                 MotionEvent.ACTION_UP->{
-                    if(dragging){model.recordDisplacement(initialX,initialY);saveAvoidance();model.release()}
+                    if(dragging){model.recordDisplacement(initialX,initialY);saveAvoidance()
+                        if(prefs().getBoolean("dock",false))model.moveTo(if(model.x<.5f)0f else 1f,model.y)
+                        model.release();saveBody()}
                     else if(!moved){
                         if(SystemClock.elapsedRealtime()-downAt>=650L){decide(Event.MANUAL_POSE);saveBody();poseNoticeUntil=SystemClock.elapsedRealtime()+1700L}
                         else {
@@ -283,8 +290,9 @@ class FloatingDigiService:Service(){
         private fun r(c:Canvas,x:Float,y:Float,w:Float,h:Float,color:Int){paint.color=color;c.drawRect(x,y,x+w,y+h,paint)}
         override fun onDraw(c:Canvas){
             c.save();c.scale(width/68f,height/66f)
-            val time=SystemClock.elapsedRealtime()/1000.0
+            
             val animate=DigiMemory.prefs(context).getBoolean("animation",true)
+            val time=if(animate)SystemClock.elapsedRealtime()/1000.0 else 0.0
             val mood=model.mood
             val sleep=mood==FloatingDigiModel.Mood.SLEEP
             val lying=sleep||mood==FloatingDigiModel.Mood.LIE||model.manualPose==FloatingDigiModel.Pose.LIE
@@ -298,12 +306,13 @@ class FloatingDigiService:Service(){
             val running=model.fleeing
             val play=mood==FloatingDigiModel.Mood.PLAY
             val trick=mood==FloatingDigiModel.Mood.MISCHIEF
-            val frame=if(!animate)0 else if(drag||curious||annoyed||laugh)4 else if(sleep||hidden)1 else if(model.walking)2+((time*(if(running)14 else 8)).toInt() and 1) else if((time.toInt()%7)==0)1 else 0
+            val frame=if(!animate)0 else if(drag||curious||annoyed||laugh)4 else if(sleep||hidden)1 else if(model.walking)2+((time*(if(running)14 else 8)).toInt() and 1) else if(time%6.2>6.04)1 else 0
             val bob=if(animate&&(joy||drag||play||running||laugh))abs(sin(time*(if(drag)19 else if(running)13 else 8))).toFloat()*(if(play)6f else 4f) else 0f
+            if(!hidden){paint.color=0x48101722; c.drawOval(if(lying)13f else 20f,44f,if(lying)55f else 48f,48f,paint)}
             c.save();c.translate(if(hidden)if(model.x<.5f)18f else 50f else 34f,if(hidden)53f else 46f-bob)
             if(hidden)c.scale(.68f,.68f)
             if(!model.facingRight)c.scale(-1f,1f)
-            if(sleep&&animate)c.scale(1f,.99f+sin(time*2).toFloat()*.015f)
+            if(curious&&animate)c.rotate(-5f,0f,-10f)
             if(drag&&animate)c.rotate(sin(time*17).toFloat()*13f,0f,-10f)
             if(annoyed&&animate)c.rotate(sin(time*24).toFloat()*5f,0f,-10f)
             if(trick&&animate)c.rotate(sin(time*6).toFloat()*5f,0f,-10f)
@@ -311,7 +320,7 @@ class FloatingDigiService:Service(){
             val dst=RectF(-17f,-36.3f,17f,0f)
             fun drawPose(){
                 when{
-                    lying||hidden->c.drawBitmap(duck,Rect(0,0,118,94),RectF(-22.8f,-36.3f,22.8f,0f),paint)
+                    lying||hidden->c.drawBitmap(portrait.resting(sleep,time),Rect(0,0,118,44),RectF(-23f,-17f,23f,0f),paint)
                     seated->{
                         c.drawBitmap(sheet,Rect(frame*88,0,(frame+1)*88,76),RectF(-17f,-31f,17f,-2f),paint)
                         c.drawBitmap(sheet,Rect(frame*88,76,(frame+1)*88,94),RectF(-17f,-4f,17f,0f),paint)
@@ -322,7 +331,6 @@ class FloatingDigiService:Service(){
             paint.color=Color.WHITE;paint.colorFilter=PorterDuffColorFilter(0xff17241d.toInt(),PorterDuff.Mode.SRC_IN)
             for((dx,dy) in listOf(-1.3f to 0f,1.3f to 0f,0f to -1.3f,0f to 1.3f)){c.save();c.translate(dx,dy);drawPose();c.restore()}
             paint.colorFilter=PorterDuffColorFilter(0xfff5f0df.toInt(),PorterDuff.Mode.SRC_IN);drawPose();paint.colorFilter=null
-            if(sleep){r(c,6.6f,-20f,4.8f,3.4f,0xfff5f0df.toInt());r(c,7.1f,-18.5f,3.6f,1.2f,0xff17241d.toInt())}
             c.restore()
             val ink=0xffe7efbc.toInt()
             when{
@@ -353,7 +361,18 @@ class FloatingDigiService:Service(){
                     r(c,sx-1,sy,3f,1f,ink);r(c,sx,sy-1,1f,3f,ink)
                     if(animate)r(c,sx-3,sy+3,1f,1f,0xff96ab87.toInt())
                 }
-                sleep->{r(c,44f,17f,6f,1f,ink);r(c,47f,17f,1f,5f,ink);r(c,44f,22f,6f,1f,ink)}
+                sleep&&signals->{
+                    for(i in 0..1){
+                        val x=if(model.facingRight)43f+i*9 else 18f-i*9
+                        val y=18f-i*8+(sin(time*1.85+i)*1.6).roundToInt()
+                        for(k in 0..4){
+                            val a=if(k==0||k==4)x else x+4-k
+                            val w=if(k==0||k==4)6f else 2f
+                            r(c,a-1,y+k-1,w+2,3f,0xff111621.toInt())
+                        }
+                        for(k in 0..4)r(c,if(k==0||k==4)x else x+4-k,y+k,if(k==0||k==4)6f else 2f,1f,0xffbdc9fc.toInt())
+                    }
+                }
                 model.wantsPats||joy->{
                     if(trick){
                         val sx=if(model.facingRight)51f else 12f
@@ -366,12 +385,13 @@ class FloatingDigiService:Service(){
                 }
                 drag||curious->{r(c,48f,7f,2f,6f,ink);r(c,48f,15f,2f,2f,ink)}
             }
-            if(signals&&!hidden&&!drag&&marker.mark.isNotEmpty()){
+            if(signals&&!sleep&&!hidden&&!drag&&!laugh&&!annoyed&&!joy&&!curious&&!model.wantsPats&&marker.mark.isNotEmpty()){
                 val tint=when(marker){
                     Signal.INVITE->0xffffcf78.toInt()
                     Signal.REST->0xffc1c7ff.toInt()
-                    Signal.LEARN->0xff96e2db.toInt()
-                    else->0xffc4e8b7.toInt()
+                    Signal.LEARN->0xffb59aff.toInt()
+                    Signal.THINK,Signal.TALK->0xff79a8ff.toInt()
+                    else->0xff79e2b3.toInt()
                 }
                 val x=if(model.facingRight)47f else 1f
                 paint.color=0xff15231d.toInt()
@@ -379,7 +399,9 @@ class FloatingDigiService:Service(){
                 paint.color=tint
                 c.drawRoundRect(x+1.5f,2.5f,x+18.5f,16.5f,4f,4f,paint)
                 paint.color=0xff15231d.toInt();paint.typeface=Typeface.DEFAULT_BOLD;paint.textSize=13f
-                c.drawText(marker.mark,x+10f-paint.measureText(marker.mark)/2,14f,paint)
+                val glyph=if(animate&&marker==Signal.THINK)".".repeat(1+(time*3).toInt()%3) else marker.mark
+                c.drawText(glyph,x+10f-paint.measureText(glyph)/2,14f,paint)
+                if(marker==Signal.LEARN)for(i in 0..2)r(c,9f+i*6,17f-((time*8+i*5)%14).toFloat(),2f,2f,tint)
             }
             if(SystemClock.elapsedRealtime()<poseNoticeUntil){
                 val label=when(model.manualPose){FloatingDigiModel.Pose.SIT->"sentado";FloatingDigiModel.Pose.LIE->"acostado";else->"libre"}

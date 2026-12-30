@@ -36,7 +36,7 @@ timeout 5 adb shell getprop sys.boot_completed | grep 1
 adb shell wm size 720x1440
 adb shell wm density 320
 adb shell input keyevent 82
-adb install --no-incremental -t "$RUNNER_TEMP/test.apk"
+adb install --no-streaming -t "$RUNNER_TEMP/test.apk"
 pkg=com.francorolhaiser.digipomodoro.v06betapreview
 adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
 adb shell appops set "$pkg" SYSTEM_ALERT_WINDOW allow
@@ -65,7 +65,7 @@ tap Chat
 snap chat
 tap Mente
 snap mente
-tap Ajustes
+tap Sistema
 snap ajustes
 tap 'Activar Digi'
 snap flotante

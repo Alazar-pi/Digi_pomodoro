@@ -4,12 +4,12 @@ import com.francorolhaiser.digi.phone.storage.StorageContract
 
 import android.app.DownloadManager
 import android.content.Context
-import android.net.Uri
+
 import android.os.PowerManager
 import java.io.File
 import java.security.MessageDigest
 
-/** Android owns the network transfer. A persisted job id survives Digi's process. */
+/** Keep old DownloadManager identifiers readable across the 0.7 transition. */
 internal object ModelDownload:Transfer("Gemma",StorageContract.MODEL_TRANSFER,LocalBrain.MODEL_URL,LocalBrain.MODEL_SIZE,
     "ab7838cdfc8f77e54d8ca45eadceb20452d9f01e4bfade03e5dce27911b27e42","gemma-download.part","gemma-4-E2B-it.litertlm")
 internal object Qwen:Transfer("Qwen3 0.6B","digi_qwen_v1",
@@ -24,34 +24,17 @@ internal open class Transfer(val label:String,val key:String,val url:String,val 
     private fun directory(c:Context)=c.getExternalFilesDir(StorageContract.MODEL_DIRECTORY)
     private fun part(c:Context)=File(requireNotNull(directory(c)){"Almacenamiento no disponible"},PART)
     fun externalModel(c:Context):File?=directory(c)?.let{File(it,FINAL)}
+    fun activate(c:Context){check(prefs(c).edit().putBoolean("external_selected",true).putString("download_message","Modelo verificado").commit())}
     fun selected(c:Context)=prefs(c).getBoolean("external_selected",false)
     fun selectInternal(c:Context){check(prefs(c).edit().putBoolean("external_selected",false).commit())}
     fun id(c:Context)=prefs(c).getLong("download_id",-1L)
     fun message(c:Context)=prefs(c).getString("download_message","")?:""
-    private fun message(c:Context,value:String){prefs(c).edit().putString("download_message",value).apply()}
-    @Synchronized fun start(c:Context){
-        if(id(c)>0){message(c,"Descarga ya iniciada; Android continuará la transferencia.");return}
-        val folder=requireNotNull(directory(c)){"Almacenamiento no disponible"}
-        val oldPartial=File(File(c.filesDir,StorageContract.MODEL_DIRECTORY),"model.partial")
-        // Old beta's unmanaged partial cannot be safely resumed by DownloadManager.
-        if(key==StorageContract.MODEL_TRANSFER&&oldPartial.isFile)oldPartial.delete()
-        require(folder.usableSpace>size+100_000_000){"Espacio libre insuficiente para el modelo"}
-        val pending=part(c)
-        if(pending.exists())check(pending.delete()){"No se pudo limpiar una descarga anterior"}
-        val request=DownloadManager.Request(Uri.parse(url))
-            .setTitle("Digi · cerebro $label")
-            .setDescription("Descarga de ${size/1000000} MB; continúa en segundo plano")
-            .setDestinationInExternalFilesDir(c,StorageContract.MODEL_DIRECTORY,PART)
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            .setAllowedOverMetered(true).setAllowedOverRoaming(false)
-            .setMimeType("application/octet-stream")
-        val job=manager(c).enqueue(request)
-        if(!prefs(c).edit().putLong("download_id",job).putString("download_message","Descarga en segundo plano iniciada").commit()){
-            manager(c).remove(job);error("No se pudo registrar la descarga")
-        }
-    }
+    fun start(c:Context)=with(LibraryModels){this@Transfer.schedule(c)}
     @Synchronized fun cancel(c:Context):Boolean{
-        val job=id(c);if(job<=0)return false
+        val job=id(c)
+        if(job<=0)return with(LibraryModels){
+            if(!this@Transfer.running(c))false else {this@Transfer.pause(c);true}
+        }
         manager(c).remove(job)
         runCatching{part(c).delete()}
         prefs(c).edit().remove("download_id").putString("download_message","Descarga cancelada por el usuario").commit()
@@ -80,8 +63,6 @@ internal open class Transfer(val label:String,val key:String,val url:String,val 
     }
     @Synchronized fun fail(c:Context,s:Snapshot,why:String){
         if(id(c)!=s.id)return
-        runCatching{manager(c).remove(s.id)}
-        runCatching{part(c).delete()}
         prefs(c).edit().remove("download_id").putString("download_message",why).commit()
     }
     /** Check length and SHA-256 before making the completed file the selected model. */
@@ -121,3 +102,4 @@ internal object TrainWeights:Transfer("Qwen3 LoRA","digi_qwen_train_v1",
     "f47f71177f32bcd101b7573ec9171e6a57f4f4d31148d38e382306f42996874b","qwen-train.part","model.safetensors"){
     fun ready(c:Context)=selected(c)&&externalModel(c)?.length()==size
 }
+
