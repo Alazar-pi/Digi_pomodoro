@@ -1,6 +1,7 @@
 package com.francorolhaiser.digi.phone
 
 internal enum class Signal(val title:String,val mark:String) {
+    TIRED("Contexto alto","Z"), FULL("Contexto casi lleno","ZZ"),
     REST("Descansando","Z"), LEARN("Aprendiendo"," + "), THINK("Pensando","…"),
     DISCOVER("Explorando","?"), INVITE("Quiere conversar","!"), READY("Disponible",""),
     SETUP("Falta el modelo de chat",""), TALK("Conversando","…")

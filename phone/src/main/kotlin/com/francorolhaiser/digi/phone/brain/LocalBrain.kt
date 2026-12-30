@@ -61,10 +61,11 @@ internal object LocalBrain {
         val now=System.currentTimeMillis()
         val night=hour() in 0..5
         val asleep=s.flag("manual_sleep")||now<s.long("nap_until")
-        return Needs.levels(now,s.long("last_contact").takeIf{it>0}?:start,
+        val levels=Needs.levels(now,s.long("last_contact").takeIf{it>0}?:start,
             s.long("last_experiment").takeIf{it>0}?:start-4*Needs.MINUTE,
             s.long("rested_at").takeIf{it>0}?:start,s.number("wake_turns"),
             (low||night)&&s.text("sleep_day")!=today(),asleep)
+        return if(!asleep&&s.loadPercent()>=90)levels.copy(rest=maxOf(levels.rest,90)) else levels
     }
     private fun contact(s:BrainStore){
         s.putLong("last_contact",System.currentTimeMillis())
@@ -74,11 +75,11 @@ internal object LocalBrain {
     }
     private fun settleMemory(ctx:Context,s:BrainStore,token:Long,generate:Boolean){
         val exchanges=s.lines()
-        val chat=s.excerpt(exchanges)
+        val chat=ContextWindow.clip(Dialogue.clean(exchanges.joinToString("\n")),2600,true)
         val notes=s.notes().takeLast(4).joinToString("\n"){it.optString("text")}
-        val evidence=ContextWindow.clip(chat,690,true)+"\n"+ContextWindow.clip(notes,260,true)+"\n"+ContextWindow.clip(memory(s),160,true)
+        val evidence=ContextWindow.clip(chat,2300,true)+"\n"+ContextWindow.clip(notes,260,true)+"\n"+ContextWindow.clip(memory(s),160,true)
         val generated=if(generate&&hasModel(ctx)&&active(token)&&evidence.isNotBlank()){
-            runCatching{infer(ctx,"Resume en dos frases los hechos y pendientes de estos datos sin inventar nada.\n"+evidence,token,128,mode=Mode.REST)}.getOrNull()
+            runCatching{infer(ctx,"Resume hechos, preferencias y asuntos pendientes en tres frases. Omite saludos y repeticiones. No inventes.\n"+evidence,token,128,mode=Mode.REST)}.getOrNull()
         }else null
         check(active(token)){"Descanso cancelado"}
         val summary=generated?:chat
@@ -352,7 +353,48 @@ internal object LocalBrain {
         store(c).flag("gpu",gpu,true);worker.execute{unload()};return true
     }
     fun sleeping(c:Context)=store(c).flag("manual_sleep")||System.currentTimeMillis()<store(c).long("nap_until")||(isBusy()&&instinct=="CONSERVACION")
-    fun presence(c:Context)=com.francorolhaiser.digi.phone.signal(sleeping(c),isBusy(),instinct,phase,store(c).text("invite").isNotBlank(),hasModel(c))
+    fun presence(c:Context):com.francorolhaiser.digi.phone.Signal{
+        val normal=com.francorolhaiser.digi.phone.signal(sleeping(c),isBusy(),instinct,phase,store(c).text("invite").isNotBlank(),hasModel(c))
+        if(normal!=com.francorolhaiser.digi.phone.Signal.READY)return normal
+        return when(store(c).loadPercent()){
+            in 90..100->com.francorolhaiser.digi.phone.Signal.FULL
+            in 75..89->com.francorolhaiser.digi.phone.Signal.TIRED
+            else->normal
+        }
+    }
+    private fun conversation(ctx:Context,token:Long,req:Request):Pair<String,Int>{
+        check(active(token))
+        val messages=req.history.flatMap{listOf(Message.user(it.question),Message.model(it.answer))}
+        val cfg=ConversationConfig(systemInstruction=Contents.of(req.system),initialMessages=messages,
+            samplerConfig=SamplerConfig(topK=16,topP=0.8,temperature=0.55),
+            thinkingConfig=ThinkingConfig(enableThinking=false,thinkingTokenBudget=0),maxOutputToken=ConversationPlan.output)
+        return runtime(ctx,model(ctx)).createConversation(cfg).use{session->
+            val answer=session.sendMessage(req.input).contents.contents.filterIsInstance<Content.Text>().joinToString(""){it.text}.trim()
+            check(active(token)&&answer.isNotBlank()){"Respuesta vacía o cancelada"}
+            val count=runCatching{session.javaClass.getMethod("getTokenCount").invoke(session) as Int}.getOrDefault(0)
+            answer.take(4000) to count
+        }
+    }
+    fun lab(ctx:Context,notify:()->Unit,done:(String?)->Unit):Boolean{
+        if(!hasModel(ctx))return false
+        return submit({token->
+            instinct="Laboratorio";phase="Evaluar";status="Evaluación local"
+            try{
+                runtime(ctx,model(ctx))
+                Lab.evaluate(ctx,modelSize(ctx),store(ctx).flag("gpu"),{active(token)},notify){conversation(ctx,token,it)}
+            }finally{unload();instinct="En espera";phase="";status="Evaluación finalizada"}
+        },done)
+    }
+    private fun compactChat(ctx:Context,s:BrainStore,token:Long){
+        val lines=Dialogue.clean(s.lines().joinToString("\n"))
+        if(lines.isBlank())return
+        status="Organizando recuerdos"
+        val evidence=ContextWindow.clip(s.carry(),420)+"\n"+ContextWindow.clip(lines,3000,true)
+        val memo=runCatching{infer(ctx,"Resume solo hechos, preferencias y asuntos pendientes. Omite saludos y repeticiones.\n"+evidence,token,140,mode=Mode.REST)}
+            .getOrNull()?.takeUnless{Dialogue.reject("resumen",it)}?:ContextWindow.clip(lines,750,true)
+        check(active(token))
+        s.shorten(memo)
+    }
     fun chat(c:Context,text:String,done:(String)->Unit):Boolean{
         val ctx=c.applicationContext;val s=store(ctx);val message=text.trim().take(500)
         if(message.isEmpty()||!hasModel(ctx))return false
@@ -361,44 +403,50 @@ internal object LocalBrain {
             s.flag("manual_sleep",false,true)
             instinct="SOCIABILIDAD";phase="Conversar"
             s.putLong("nap_until",0L)
-            s.compress()
+            if(s.loadPercent()>=95||s.working().size>=60)compactChat(ctx,s,token)
             val greeting=s.text("invite").takeIf{it in Needs.greetings}
-            val transcript=Dialogue.clean(s.lines().joinToString("\n"))+(greeting?.let{"\nInvitación: "+it}?:"")
             val name=DigiMemory.identity(ctx).name
-            s.observeUser(message)
             val user=s.text("user_name")
-            val ask=user.isBlank()&&!s.flag("asked_name")
+            var count=0
             if(Dialogue.identity(message)){
                 reply="Me llamo $name. Soy tu compañero digital."
+            }else if(message.trim('¿','?',' ','!','.').lowercase() in listOf("cómo me llamo","como me llamo","cuál es mi nombre","cual es mi nombre")){
+                reply=if(user.isBlank())"Puedes decirme cómo llamarte en Sistema → Identidad." else "Te llamas $user."
             }else{
-                val self=CapabilityCatalog.describe(ctx,s)
-                val prompt=ContextWindow.chat(name,user,message,transcript,Dialogue.clean(s.recall(message)),self,Dialogue.clean(s.carry()))
-                val retry="Te llamas $name. Contesta en español sin saludar. "+
-                    (if(Dialogue.topic(message))"Propón un tema concreto y haz una pregunta. " else "")+"Mensaje actual: "+message
-                reply=try{infer(ctx,prompt,token,256,mode=Mode.CHAT)}catch(e:Exception){
+                fun request()=ConversationPlan.simple(name,user,message,s.turns(),
+                    listOfNotNull(greeting?.let{"Invitación reciente: "+it},s.carry(),s.recall(message)).filter{it.isNotBlank()}.distinct().joinToString("\n"))
+                var req=request()
+                status="Pensando"
+                val result=try{conversation(ctx,token,req)}catch(e:Exception){
                     if(!active(token)||!Regex("context|token|length|sequence|too long",RegexOption.IGNORE_CASE).containsMatchIn(e.message.orEmpty()))throw e
                     unload()
-                    infer(ctx,retry,token,128,mode=Mode.CHAT)
+                    if(s.working().isNotEmpty())compactChat(ctx,s,token)
+                    req=ConversationPlan.simple(name,user,message,emptyList(),ContextWindow.clip(s.carry(),290))
+                    conversation(ctx,token,req)
                 }
+                reply=result.first;count=result.second
                 if(Dialogue.reject(message,reply)){
-                    reply=infer(ctx,retry,token,192,mode=Mode.CHAT)
+                    val retry=ConversationPlan.simple(name,user,message,emptyList())
+                    reply=conversation(ctx,token,retry.copy(system=retry.system+" Contesta sin saludar. Propón un tema si te lo piden.")).first
+                    count=0
                     if(Dialogue.reject(message,reply))reply=Dialogue.fallback(message)
                 }else if(s.flag("style")&&s.number("style_v")>0&&TrainWeights.ready(ctx)){
                     val first=reply
                     reply=runCatching{
-                        val alt=infer(ctx,"Usa un tono cercano y otra formulación breve, sin cambiar los hechos.\n"+prompt,token,256,mode=Mode.CHAT)
-                        check(!Dialogue.reject(message,alt)&&first!=alt){"Opciones idénticas"}
+                        val alt=conversation(ctx,token,req.copy(system=req.system+" Usa un tono cercano.")).first
+                        check(!Dialogue.reject(message,alt)&&first!=alt)
                         unload()
-                        status="Qwen · comparando respuestas"
                         Style.choose(ctx,s,message,first,alt)
                     }.getOrElse{s.put("style_chat","Respuesta original · "+it.javaClass.simpleName);first}
-                    check(active(token))
+                    if(reply!=first)count=0
                 }
             }
             check(active(token))
-            if(ask){reply += "\n¿Cómo prefieres que te llame?";s.flag("asked_name",true,true);s.flag("awaiting_name",true,true)}
+            s.observeUser(message)
             if(greeting!=null)s.chat(name,greeting)
-            s.chat("Tú",message);s.chat(name,reply);contact(s);s.compress()
+            s.chat("Tú",message);s.chat(name,reply);contact(s);s.meter(count)
+            if(s.loadPercent()>=95||s.working().size>=60)compactChat(ctx,s,token)
+            status="Modelo disponible"
             if(s.text("invite").isNotBlank()){s.put("invite","");s.number("social_completed",s.number("social_completed")+1,true);s.diary("Actividad compartida","Conversación iniciada por el usuario tras una invitación.")}
             s.number("social_wait",0,true)
         },{err->done(if(err!=null)"No se pudo responder: $err" else reply)})
@@ -412,7 +460,7 @@ internal object LocalBrain {
             contact(s)
             if(invite in Needs.greetings){
                 s.chat(DigiMemory.identity(ctx).name,invite)
-                s.compress();return true
+                s.meter(0);return true
             }
             s.chat("Tú","Acepto la actividad: $invite")
             return submit({token->

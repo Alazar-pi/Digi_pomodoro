@@ -34,12 +34,12 @@ internal class BrainStore(context:Context){
         if(rows("diary",1).lastOrNull()?.optString("text")==cleaned)return
         append("diary",JSONObject().put("time",System.currentTimeMillis()).put("kind",kind).put("text",cleaned))
     }
-    fun working()=rows(if(p.contains("active_chat"))"active_chat" else "chat",8)
+    fun working()=rows(if(p.contains("active_chat"))"active_chat" else "chat",64)
     fun lines()=working().map{it.optString("role")+": "+it.optString("text")}
     @Synchronized fun chat(role:String,text:String){
         val row=JSONObject().put("role",role).put("text",text.take(1200))
         val active=JSONArray()
-        working().takeLast(7).forEach{active.put(it)}
+        working().takeLast(63).forEach{active.put(it)}
         active.put(row)
         val visible=JSONArray()
         rows("chat",23).forEach{visible.put(it)}
@@ -49,27 +49,32 @@ internal class BrainStore(context:Context){
     fun excerpt(lines:List<String>):String{
         return lines.map{ContextWindow.clip(it,92)}.joinToString(" · ").take(800)
     }
-    @Synchronized fun compress(){
-        val old=working()
-        if(old.size<3||!ContextWindow.pressure(lines()))return
-        val keep=JSONArray()
-        old.takeLast(2).forEach{keep.put(it)}
-        val memo=excerpt(lines().dropLast(2))
+    fun turns():List<Turn> = working().zipWithNext().mapNotNull{(q,a)->
+        if(q.optString("role")=="Tú"&&a.optString("role")!="Tú"&&!Dialogue.reject(q.optString("text"),a.optString("text")))
+            Turn(q.optString("text"),a.optString("text")) else null
+    }
+    fun loadPercent()=ConversationPlan.percent(number("chat_tokens"))
+    fun meter(tokens:Int){
+        p.edit().putBoolean("chat_estimated",tokens<=0).putInt("chat_tokens",if(tokens>0)tokens else ConversationPlan.estimate(lines())).apply()
+    }
+    @Synchronized fun shorten(summary:String){
+        val active=JSONArray()
+        for(t in ConversationPlan.keep(turns())){
+            active.put(JSONObject().put("role","Tú").put("text",t.question))
+            active.put(JSONObject().put("role","Digi").put("text",t.answer))
+        }
         val chunks=JSONArray()
-        rows("chat_notes",11).forEach{chunks.put(it)}
-        chunks.put(JSONObject().put("time",System.currentTimeMillis()).put("kind","Conversación").put("text",memo))
-        check(p.edit().putString("chat_notes",chunks.toString()).putString("active_chat",keep.toString()).commit())
+        notes().takeLast(11).forEach{chunks.put(it)}
+        chunks.put(JSONObject().put("time",System.currentTimeMillis()).put("kind","Conversación").put("text",summary.take(850)))
+        check(p.edit().putString("chat_notes",chunks.toString()).putString("active_chat",active.toString())
+            .putLong("chat_compacted",System.currentTimeMillis()).commit())
+        meter(0)
     }
     fun notes()=rows("chat_notes",12)
     fun carry()=notes().lastOrNull()?.optString("text").orEmpty()
     /** Retain the original evidence, not an invented summary. Only explicit personal information is selected. */
     @Synchronized fun observeUser(message:String){
-        val explicit=Regex("(?i)^(?:me llamo|mi nombre es|llámame|llamame) +([\\p{L}][\\p{L} .'-]{0,48})[.!]?$").matchEntire(message.trim())
-        val shortName=if(text("user_name").isBlank()&&flag("awaiting_name")&&!Dialogue.identity(message)&&!Regex("(?i)^(?:quién|quien|qué|que|cómo|como|dónde|donde|cuándo|cuando|hola|por|de|cuál|cual|me|te)\\b").containsMatchIn(message)&&message.matches(Regex("[\\p{L}][\\p{L}'-]{1,24}(?: [\\p{L}'-]{2,24})?"))&&message.lowercase() !in listOf("no","hola","no sé","no quiero","gracias"))message else null
-        val name=explicit?.groupValues?.get(1)?.trim()?.trimEnd('.')?:shortName
-        if(name!=null){put("user_name",name);flag("awaiting_name",false,true)}
-        else if(flag("awaiting_name"))flag("awaiting_name",false,true)
-        if(name!=null||Regex("(?i)^(recuerda|recordá|acuérdate|me gusta|no me gusta|prefiero|mi cumpleaños|vivo en|estudio|soy)\\b").containsMatchIn(message.trim())){
+        if(Regex("(?i)^(recuerda|recordá|acuérdate|me gusta|no me gusta|prefiero|mi cumpleaños|vivo en|estudio|soy)\\b").containsMatchIn(message.trim())){
             append("memory_pending",JSONObject().put("time",System.currentTimeMillis()).put("kind","Usuario").put("text",message.take(500)),128)
         }
     }
@@ -82,7 +87,7 @@ internal class BrainStore(context:Context){
         // Atomic transition: if the commit fails, the pending queue remains intact.
         check(p.edit().putString("autobiography",a.toString()).putString("memory_pending","[]")
             .putString("active_chat","[]").putString("chat_notes","[]")
-            .putLong("rested_at",now).putInt("wake_turns",0).commit()){"No se pudo confirmar la consolidación"}
+            .putInt("chat_tokens",0).putBoolean("chat_estimated",false).putLong("rested_at",now).putInt("wake_turns",0).commit()){"No se pudo confirmar la consolidación"}
     }
     fun recall(message:String):String{
         val query=message.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter{it.length>=4}.toSet()

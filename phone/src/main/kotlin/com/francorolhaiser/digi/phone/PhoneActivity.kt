@@ -189,6 +189,7 @@ class PhoneActivity:Activity(){
         subtitle=head.addText("Digi · $installedVersion",12f,secondary)
         subtitle.tag=installedVersion
         header.addView(head,LinearLayout.LayoutParams(0,-2,1f));page.addView(header)
+        ring=if(tab==1)contextRing().also{header.addView(it,LinearLayout.LayoutParams(dp(50),dp(50)))} else null
         val nav=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
         for((i,t) in listOf(3 to "Inicio",1 to "Chat",2 to "Mente",0 to "Sistema")){
             val item=button(t,tab==i){if(tab!=i)go(i) else pageScroll.smoothScrollTo(0,0)}
@@ -265,7 +266,16 @@ class PhoneActivity:Activity(){
             .setMessage("No se borrará la identidad ni la memoria de Digi.").setNegativeButton("Cancelar",null)
             .setPositiveButton("Borrar"){_,_->DigiUsage.clear(this);Toast.makeText(this,"Registro borrado",Toast.LENGTH_SHORT).show()}.show()}
         val id=section(root);id.addText("Identidad",18f,ink,true)
-        id.addButton("Cambiar nombre"){val e=EditText(this).apply{setSingleLine(true);setText(DigiMemory.identity(this@PhoneActivity).name)}
+        val profile=LocalBrain.store(this)
+        id.addText("Usuario · "+profile.text("user_name").ifBlank{"Sin configurar"},14f,accent)
+        id.addButton("Tu nombre"){
+            val input=EditText(this).apply{setSingleLine(true);hint="Nombre o apodo";filters=arrayOf(android.text.InputFilter.LengthFilter(48));setText(profile.text("user_name"))}
+            AlertDialog.Builder(this).setTitle("Cómo quieres que te llame Digi").setView(input)
+                .setNegativeButton("Cancelar",null).setPositiveButton("Guardar"){_,_->
+                    profile.put("user_name",input.text.toString().trim());render()
+                }.show()
+        }
+        id.addButton("Nombre de Digi"){val e=EditText(this).apply{setSingleLine(true);setText(DigiMemory.identity(this@PhoneActivity).name)}
             AlertDialog.Builder(this).setTitle("Nombre").setView(e).setNegativeButton("Cancelar",null)
                 .setPositiveButton("Guardar"){_,_->DigiMemory.rename(this,e.text.toString());render()}.show()}
         id.addText("Copia local de identidad, recuerdos y diario. El JSON contiene información personal sin cifrar. Guárdalo en un lugar privado.",13f,secondary)
@@ -371,7 +381,9 @@ class PhoneActivity:Activity(){
         if(!::chatLog.isInitialized)return
         val store=LocalBrain.store(this)
         val busy=LocalBrain.isBusy()
+        ring?.apply{contentDescription="Memoria de trabajo "+store.loadPercent()+" %";invalidate()}
         currentChat.text=when{
+            Lab.running.get()->"Evaluación en curso · "+Lab.count+"/57"
             busy->"En curso · "+LocalBrain.status
             !LocalBrain.hasModel(this)->"Configura el modelo para conversar."
             LocalBrain.sleeping(this)->"Enviar un mensaje despertará a Digi."
@@ -483,8 +495,79 @@ class PhoneActivity:Activity(){
         }
         fold(box,!LocalBrain.hasModel(c)||all.any{it.running(c)||it.id(c)>0})
     }
+    private var ring:View?=null
+    private var labRefresh:(()->Unit)?=null
+    private fun contextRing():View{
+        val store=LocalBrain.store(this)
+        return object:View(this){
+            val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+            override fun onDraw(c:android.graphics.Canvas){
+                val pct=store.loadPercent()
+                val mid=width/2f
+                val r=mid-dp(6)
+                paint.style=android.graphics.Paint.Style.STROKE
+                paint.strokeWidth=dp(3).toFloat()
+                paint.strokeCap=android.graphics.Paint.Cap.ROUND
+                paint.color=secondary;paint.alpha=65
+                c.drawCircle(mid,mid,r,paint)
+                paint.color=when{pct>=95->0xffec6973.toInt();pct>=90->0xffff993f.toInt();pct>=75->0xffe6b43a.toInt();else->accent}
+                c.drawArc(mid-r,mid-r,mid+r,mid+r,-90f,pct*3.6f,false,paint)
+                paint.style=android.graphics.Paint.Style.FILL
+                paint.color=ink;paint.textSize=dp(11).toFloat();paint.textAlign=android.graphics.Paint.Align.CENTER
+                c.drawText("$pct%",mid,mid-(paint.descent()+paint.ascent())/2,paint)
+            }
+        }.apply{
+            setOnClickListener{
+                val used=store.number("chat_tokens")
+                val last=store.long("chat_compacted")
+                val rest=store.long("rested_at")
+                val detail=if(store.flag("chat_estimated"))"Estimación de la conversación activa" else "Último uso registrado"
+                AlertDialog.Builder(this@PhoneActivity).setTitle("Memoria de trabajo · ${store.loadPercent()} %")
+                    .setMessage("$detail\n$used de 2048 tokens\n\nEl anillo reserva 256 para responder y 128 de margen. A partir del 75 % aparece Z. Al 95 % se resume la conversación. El historial visible se conserva."+
+                        (if(last>0)"\n\nÚltimo resumen breve · "+formatTime(System.currentTimeMillis()-last) else "")+
+                        (if(rest>0)"\nÚltimo descanso · "+formatTime(System.currentTimeMillis()-rest) else ""))
+                    .setPositiveButton("Cerrar",null).show()
+            }
+        }
+    }
+    private fun laboratory(){
+        Lab.restore(this)
+        val box=section(root)
+        box.addText("Laboratorio cognitivo",18f,ink,true)
+        box.addText("A · Solo pregunta\nB · Identidad y diálogo\nC · Contexto de Digi 0.7.3",14f,ink)
+        box.addText("57 consultas locales con datos ficticios. Puedes usar otras aplicaciones. La evaluación ocupa el modelo y consume batería.",13f,secondary)
+        val info=box.addText("",14f,accent)
+        val bar=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=LabPlan.total}
+        box.addView(bar,LinearLayout.LayoutParams(-1,dp(12)))
+        val action=box.addButton("Iniciar evaluación",true){
+            if(Lab.running.get())Lab.cancel=true
+            else AlertDialog.Builder(this).setTitle("Evaluar el modelo local")
+                .setMessage("Se reemplazará el informe anterior. El chat y los recuerdos de tu mascota permanecerán intactos. Puedes cancelar después de cada respuesta.")
+                .setNegativeButton("Volver",null).setPositiveButton("Iniciar"){_,_->
+                    runCatching{startForegroundService(Intent(this,LabService::class.java))}.onFailure{noticeResult(it.message?:"No se pudo iniciar")}
+                }.show()
+        }
+        val export=box.addButton("Exportar resultados"){
+            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{
+                type="application/json";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"Digi-laboratorio.json")
+            },74)
+        }
+        labRefresh={
+            val running=Lab.running.get()
+            val ready=LocalBrain.hasModel(this)
+            val stop=running&&Lab.cancel
+            info.text=(if(stop)"Cancelando al terminar la respuesta" else Lab.label.ifBlank{if(ready)"Listo para iniciar" else "Instala el modelo de chat"})+"\n${Lab.count} / ${LabPlan.total}"
+            bar.progress=Lab.count
+            action.text=if(running)"Cancelar evaluación" else "Iniciar evaluación"
+            action.isEnabled=if(running)!stop else ready&&!LocalBrain.isBusy()
+            export.isEnabled=!running&&Lab.file(this).exists()
+            for(item in listOf(action,export))item.alpha=if(item.isEnabled)1f else .45f
+        }
+        fold(box,Lab.running.get())
+    }
     private fun brain(){
         val store=LocalBrain.store(this)
+        laboratory()
         library()
         val model=section(root);model.addText("Cerebro local",21f,ink,true)
         brainStatus=model.addText("",14f,secondary)
@@ -603,6 +686,16 @@ class PhoneActivity:Activity(){
     }
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==74&&resultCode==RESULT_OK){
+            val dest=data?.data?:return
+            Thread{
+                val result=runCatching{
+                    Lab.file(this).inputStream().use{src->requireNotNull(contentResolver.openOutputStream(dest,"wt")).use{src.copyTo(it)}}
+                }
+                runOnUiThread{Toast.makeText(this,if(result.isSuccess)"Informe guardado" else "No se pudo guardar el informe",Toast.LENGTH_LONG).show()}
+            }.start()
+            return
+        }
         if(requestCode in 80..82&&resultCode==RESULT_OK)data?.data?.let{uri->
             val model=LibraryModels.all[requestCode-80]
             Toast.makeText(this,"Exportando. Mantén Digi abierto hasta terminar.",Toast.LENGTH_LONG).show()
@@ -643,6 +736,7 @@ class PhoneActivity:Activity(){
     }
     private fun refreshBrain(){
         if(!::brainStatus.isInitialized)return
+        labRefresh?.invoke()
         modelUpdates.forEach{it()}
         val s=LocalBrain.store(this)
         explorerStatus.text=(if(Qwen.ready(this))"Qwen3 · archivo verificado" else LocalBrain.qStatus.ifBlank{Qwen.message(this).ifBlank{"Qwen3 no instalado"}})+"\n\nMemoria de trabajo\n"+s.text("work","Sin pruebas registradas")

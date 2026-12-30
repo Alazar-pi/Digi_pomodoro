@@ -79,6 +79,7 @@ internal object Dialogue {
 
 internal object MindChecks{
     @JvmStatic fun main(args:Array<String>){
+        LabPlan.verify()
         val now=1000*Needs.MINUTE
         fun levels(min:Int,turns:Int=0,sleep:Boolean=false)=Needs.levels(now,now-min*Needs.MINUTE,now-min*Needs.MINUTE,now-min*Needs.MINUTE,turns,false,sleep)
         check(levels(0).choose(true,true,true)==null)
