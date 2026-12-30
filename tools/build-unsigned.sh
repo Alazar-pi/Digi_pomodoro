@@ -65,6 +65,7 @@ java -cp "$out/checks:$out/deps/kotlin-stdlib.jar" com.francorolhaiser.digi.phon
 java -cp "$out/classes:$out/deps/kotlin-stdlib.jar" com.francorolhaiser.digi.phone.brain.PracticeChecks | tee -a "$out/dist/checks.txt"
 java -cp "$out/classes:$out/deps/kotlin-stdlib.jar" com.francorolhaiser.digi.phone.PresenceChecks | tee -a "$out/dist/checks.txt"
 java -cp "$out/classes:$out/deps/kotlin-stdlib.jar" com.francorolhaiser.digi.phone.body.GestureChecks | tee -a "$out/dist/checks.txt"
+java -cp "$out/classes:$out/deps/kotlin-stdlib.jar" com.francorolhaiser.digi.phone.brain.MindChecks | tee -a "$out/dist/checks.txt"
 java -cp "$out/classes:$out/deps/kotlin-stdlib.jar" com.francorolhaiser.digi.phone.brain.TransferRules | tee -a "$out/dist/checks.txt"
 java -cp "$out/classes:$out/deps/kotlin-stdlib.jar" com.francorolhaiser.digi.phone.brain.StyleChecks phone/src/main/assets/qwen/bpe.bin build-qwen/spanish.txt | tee -a "$out/dist/checks.txt"
 build-qwen/host/digiq build-qwen build-qwen/spanish.txt | tee -a "$out/dist/checks.txt"

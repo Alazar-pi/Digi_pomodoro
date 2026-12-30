@@ -57,6 +57,28 @@ class PhoneActivity:Activity(){
     private lateinit var recent:TextView
     private lateinit var summary:TextView
     private lateinit var activityLine:TextView
+    private val needMeters=mutableListOf<Pair<ProgressBar,TextView>>()
+    private lateinit var forecast:TextView
+    private fun meters(box:LinearLayout){
+        needMeters.clear()
+        val colors=if(light)listOf(0xff09634d,0xff204e9f,0xff6536ab)else listOf(0xff79e2b3,0xff79a8ff,0xffb59aff)
+        for((i,title) in listOf("Socializar","Explorar","Descansar").withIndex()){
+            val row=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
+            val tint=colors[i].toInt()
+            row.addView(label(title,14f,ink),LinearLayout.LayoutParams(dp(94),-2))
+            val bar=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{
+                max=100;progressTintList=android.content.res.ColorStateList.valueOf(tint)
+                progressBackgroundTintList=android.content.res.ColorStateList.valueOf(if(light)0xffdce5ea.toInt()else 0xff34404a.toInt())
+                importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            row.addView(bar,LinearLayout.LayoutParams(0,dp(12),1f))
+            val value=label("",13f,tint,true).apply{gravity=Gravity.END}
+            row.addView(value,LinearLayout.LayoutParams(dp(54),-2))
+            needMeters.add(bar to value)
+            box.addView(row,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(5)})
+        }
+        forecast=box.addText("",13f,secondary)
+    }
     private lateinit var contextLine:TextView
     private lateinit var contextAction:Button
     private lateinit var petAction:Button
@@ -487,6 +509,8 @@ class PhoneActivity:Activity(){
         instincts.addText("Digi activo: ensaya un ciclo como máximo cada 3 minutos, con descanso por la noche o batería baja. Las pruebas de laboratorio no ejecutan código generado.",13f,secondary)
         val soc=Switch(this).apply{text="Iniciativas sociales";setTextColor(ink);isChecked=store.flag("social");setOnCheckedChangeListener{_,on->LocalBrain.social(this@PhoneActivity,on)}}
         instincts.addView(soc)
+        instincts.addText("Con el personaje visible y el chat instalado, Digi puede saludarte a partir del 80 % de necesidad social. Toca el saludo para responder. Si no respondes, espera al menos 90 minutos entre saludos.",13f,secondary)
+        instincts.addText("Exploración crece desde el último intento. Descanso aumenta con el tiempo, las conversaciones y la batería baja. Al dormir se guardan notas y se vacía el contexto activo.",13f,secondary)
         instincts.addButton("Ejecutar un ciclo de prueba"){
             val r=DeviceResources.read(this)
             if(!LocalBrain.tick(this,true,r.battery,r.charging,force=true))Toast.makeText(this,"Activa iniciativa, despierta a Digi o espera a que termine el trabajo.",Toast.LENGTH_LONG).show()
@@ -651,9 +675,10 @@ class PhoneActivity:Activity(){
             contentDescription="Abrir la conversación de Digi"
             setOnClickListener{if(LocalBrain.hasModel(this@PhoneActivity))go(1) else {expanded.add("Biblioteca de modelos");go(2)}}
         }
-        overview.addView(habitat,LinearLayout.LayoutParams(-1,dp(154)).apply{bottomMargin=dp(14)})
-        summary=overview.addText("",23f,accent,true)
-        activityLine=overview.addText("",15f,ink)
+        overview.addView(habitat,LinearLayout.LayoutParams(-1,dp(122)).apply{bottomMargin=dp(14)})
+        summary=overview.addText("",19f,accent,true)
+        meters(overview)
+        activityLine=overview.addText("",13f,secondary)
         contextLine=overview.addText("",14f,secondary)
         contextAction=button("",true){
             val store=LocalBrain.store(this)
@@ -674,6 +699,16 @@ class PhoneActivity:Activity(){
         }
         pair(overview,petAction,sleepAction)
         overview.addText("Un toque para mimarlo · Dos para conversar\nArrastra para moverlo · Mantén pulsado para cambiar la postura\nSi insistes con los toques o lo sacudes, se soltará y buscará refugio.",13f,secondary)
+        val pref=LocalBrain.store(this)
+        overview.addView(Switch(this).apply{
+            text="Saludos espontáneos";setTextColor(ink);minHeight=dp(48)
+            isChecked=pref.flag("enabled")&&pref.flag("social")
+            setOnCheckedChangeListener{_,on->
+                if(on)LocalBrain.enable(this@PhoneActivity,true)
+                LocalBrain.social(this@PhoneActivity,on);refreshStatus()
+            }
+        })
+        overview.addText("Activarlos también habilita la iniciativa autónoma. Para recibirlos, muestra a Digi e instala el modelo de chat.",12f,secondary)
         val events=section(root);events.addText("Últimos 7 días",17f,ink,true)
         chart=ActivityChart(this)
         events.addView(chart,LinearLayout.LayoutParams(-1,dp(104)))
@@ -729,8 +764,30 @@ class PhoneActivity:Activity(){
                     else->"Panel de "+idName()
                 }
                 val body=if(floating)bodyLabel(FloatingDigiService.bodyState) else if(active)"Solo segundo plano" else "Oculto"
-                activityLine.text="Cuerpo   ·   "+body+"\nIniciativa   ·   "+(if(!brain.flag("enabled"))"Desactivada" else if(!active)"Servicio detenido" else if(asleep)"En pausa" else "Activa")+
-                    "\nMemoria   ·   "+brain.rows("autobiography",256).size+" recuerdos   ·   "+brain.rows("memory_pending",128).size+" pendientes"
+                val r=DeviceResources.read(this)
+                val low=r.battery?.let{it<=15&&r.charging!=true}==true
+                val needs=LocalBrain.needs(this,low)
+                val levels=listOf(needs.social,needs.exploration,needs.rest)
+                for((i,meter) in needMeters.withIndex()){
+                    meter.first.progress=levels[i];meter.second.text=levels[i].toString()+" %"
+                }
+                val quiet=java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) in 0..5||low
+                val chatAllowed=has&&brain.flag("social")&&invite.isBlank()&&!quiet&&System.currentTimeMillis()-brain.long("invite_at")>=90*Needs.MINUTE
+                val exploreAllowed=!quiet&&(has||Qwen.ready(this)&&brain.flag("q_auto",true))
+                forecast.text=when{
+                    asleep->"En descanso · se redujo la actividad"
+                    busy->"En curso · "+LocalBrain.phase
+                    !brain.flag("enabled")->"Activa la iniciativa en Mente → Instintos"
+                    !active->"Muestra a Digi para activar sus instintos"
+                    invite.isNotBlank()->"Le gustaría conversar"
+                    else->when(needs.choose(chatAllowed,exploreAllowed,true)){
+                        Instinct.CONSERVACION->"Próximo ciclo · descanso"
+                        Instinct.SOCIABILIDAD->"Próximo ciclo · conversar"
+                        Instinct.EXPLORACION->"Próximo ciclo · explorar"
+                        null->if(quiet)"Pausa por horario o batería" else "En espera"
+                    }
+                }
+                activityLine.text=body+"   ·   "+brain.rows("autobiography",256).size+" recuerdos   ·   "+brain.working().size+" mensajes activos"
                 contextLine.text=when{
                     busy->LocalBrain.status
                     !has->with(LibraryModels){if(ModelDownload.running(this@PhoneActivity))"Gemma · "+TransferRules.percent(ModelDownload.bytes(this@PhoneActivity),ModelDownload.size)+" % · "+ModelDownload.state(this@PhoneActivity) else LocalBrain.downloadStatus.ifBlank{"Instala el modelo local para conversar."}}
@@ -747,7 +804,7 @@ class PhoneActivity:Activity(){
                 selfView.text=com.francorolhaiser.digi.phone.brain.CapabilityCatalog.describe(this,brain)
                 memoriesView.text="Usuario: "+brain.text("user_name").ifBlank{"Sin nombre registrado"}+"\nPendientes: "+brain.rows("memory_pending",128).size+" · Consolidados: "+brain.rows("autobiography",256).size+"\n\n"+
                     brain.rows("autobiography",12).asReversed().joinToString("\n\n"){it.optString("kind")+" · "+it.optString("text")}.ifBlank{"Aún no hay recuerdos consolidados."}
-                val id=DigiMemory.identity(this);val r=DeviceResources.read(this);val trace=FloatingDigiService.lastDecision
+                val id=DigiMemory.identity(this);val trace=FloatingDigiService.lastDecision
                 val now=SystemClock.elapsedRealtime();val last=FloatingDigiService.lastInteraction
                 fun mb(n:Long)=n/1048576
                 diagnostics.text=listOf(

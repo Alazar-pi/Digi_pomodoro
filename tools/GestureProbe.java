@@ -38,11 +38,21 @@ public final class GestureProbe extends Instrumentation {
             startActivitySync(new Intent().setClassName(target,base+"PhoneActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             target.startForegroundService(new Intent().setClassName(target,base+"FloatingDigiService"));
             SystemClock.sleep(3500);
+            // Synthetic invitation in the disposable emulator only, without any model download.
+            SharedPreferences memory=target.getSharedPreferences("digi_brain_v06",0);
+            long stamp=System.currentTimeMillis();
+            memory.edit().putLong("invite_at",stamp).putString("invite","Hola, ¿cómo estás?")
+                .putBoolean("enabled",true).putBoolean("social",true).putLong("last_contact",stamp-55*60000L).commit();
+            SystemClock.sleep(3000);shot("greeting");
+            result.putString("greeting",memory.getLong("invite_shown",0)==stamp?"visible":"missing");
+            memory.edit().putString("invite","").putBoolean("enabled",false).putBoolean("social",false).commit();
+            SystemClock.sleep(800);
             tap();SystemClock.sleep(65);tap();
             SystemClock.sleep(1700);shot("double-tap");
             // Close the quick chat by tapping the pet twice.
             tap();SystemClock.sleep(65);tap();SystemClock.sleep(1200);
-            point(0,415,810);
+            point(0,415,810);point(2,340,810);SystemClock.sleep(400);shot("held");
+            point(2,415,810);SystemClock.sleep(350);
             for(int i=0;i<6;i++){
                 SystemClock.sleep(78);
                 point(2,i%2==0?320:415,810);

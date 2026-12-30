@@ -34,7 +34,34 @@ internal class BrainStore(context:Context){
         if(rows("diary",1).lastOrNull()?.optString("text")==cleaned)return
         append("diary",JSONObject().put("time",System.currentTimeMillis()).put("kind",kind).put("text",cleaned))
     }
-    fun chat(role:String,text:String)=append("chat",JSONObject().put("role",role).put("text",text.take(1200)),24)
+    fun working()=rows(if(p.contains("active_chat"))"active_chat" else "chat",8)
+    fun lines()=working().map{it.optString("role")+": "+it.optString("text")}
+    @Synchronized fun chat(role:String,text:String){
+        val row=JSONObject().put("role",role).put("text",text.take(1200))
+        val active=JSONArray()
+        working().takeLast(7).forEach{active.put(it)}
+        active.put(row)
+        val visible=JSONArray()
+        rows("chat",23).forEach{visible.put(it)}
+        visible.put(row)
+        p.edit().putString("chat",visible.toString()).putString("active_chat",active.toString()).apply()
+    }
+    fun excerpt(lines:List<String>):String{
+        return lines.map{ContextWindow.clip(it,92)}.joinToString(" · ").take(800)
+    }
+    @Synchronized fun compress(){
+        val old=working()
+        if(old.size<3||!ContextWindow.pressure(lines()))return
+        val keep=JSONArray()
+        old.takeLast(2).forEach{keep.put(it)}
+        val memo=excerpt(lines().dropLast(2))
+        val chunks=JSONArray()
+        rows("chat_notes",11).forEach{chunks.put(it)}
+        chunks.put(JSONObject().put("time",System.currentTimeMillis()).put("kind","Conversación").put("text",memo))
+        check(p.edit().putString("chat_notes",chunks.toString()).putString("active_chat",keep.toString()).commit())
+    }
+    fun notes()=rows("chat_notes",12)
+    fun carry()=notes().lastOrNull()?.optString("text").orEmpty()
     /** Retain the original evidence, not an invented summary. Only explicit personal information is selected. */
     @Synchronized fun observeUser(message:String){
         val explicit=Regex("(?i)^(?:me llamo|mi nombre es|llámame|llamame) +([\\p{L}][\\p{L} .'-]{0,48})[.!]?$").matchEntire(message.trim())
@@ -46,17 +73,20 @@ internal class BrainStore(context:Context){
             append("memory_pending",JSONObject().put("time",System.currentTimeMillis()).put("kind","Usuario").put("text",message.take(500)),128)
         }
     }
-    @Synchronized fun consolidateMemory(){
+    @Synchronized fun consolidateMemory(summary:String="",now:Long=System.currentTimeMillis()){
         val previous=rows("autobiography",256)
         val candidates=rows("memory_pending",128)+rows("diary",64).filter{it.optString("kind")=="Habilidad desbloqueada"||it.optString("kind")=="Actividad compartida"}
-        val merged=(previous+candidates).distinctBy{it.optString("kind")+":"+it.optString("text")}.takeLast(256)
+        val reviewed=if(summary.isBlank())emptyList()else listOf(JSONObject().put("time",now).put("kind","Resumen de descanso").put("text",summary.take(850)))
+        val merged=(previous+candidates+notes()+reviewed).distinctBy{it.optString("kind")+":"+it.optString("text")}.takeLast(256)
         val a=JSONArray();merged.forEach{a.put(it)}
         // Atomic transition: if the commit fails, the pending queue remains intact.
-        p.edit().putString("autobiography",a.toString()).putString("memory_pending","[]").commit()
+        check(p.edit().putString("autobiography",a.toString()).putString("memory_pending","[]")
+            .putString("active_chat","[]").putString("chat_notes","[]")
+            .putLong("rested_at",now).putInt("wake_turns",0).commit()){"No se pudo confirmar la consolidación"}
     }
     fun recall(message:String):String{
         val query=message.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter{it.length>=4}.toSet()
-        return (rows("autobiography",256)+rows("memory_pending",128)).distinctBy{it.optString("text")}
+        return (rows("autobiography",256)+rows("memory_pending",128)+notes()).distinctBy{it.optString("text")}
             .map{row->row to query.count{it in row.optString("text").lowercase()}}
             .filter{it.second>0}.sortedByDescending{it.second}.take(5).joinToString("\n"){it.first.optString("text")}.take(1400)
     }
@@ -82,3 +112,4 @@ internal class BrainStore(context:Context){
         put("diary",ordered.toString())
     }
 }
+

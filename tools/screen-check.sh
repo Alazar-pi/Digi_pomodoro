@@ -113,6 +113,6 @@ javac -source 8 -target 8 -classpath "$android" -d "$probe/classes" tools/Gestur
 "$bt/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android --out "$probe/test.apk" "$probe/base.apk"
 adb install --no-streaming -t "$probe/test.apk"
 adb shell am instrument -w digi.test/digi.test.GestureProbe
-for name in double-tap shaken refuge; do
+for name in double-tap shaken refuge greeting held; do
   adb pull "/sdcard/Android/data/$pkg/files/$name.png" "$out/$name.png"
 done

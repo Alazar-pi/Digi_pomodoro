@@ -91,7 +91,7 @@ internal class Portrait(private val context:Context){
         c.drawBitmap(b,src,Rect(x,y-dh,x+dw,y),p);p.colorFilter=null
         p.typeface=Typeface.MONOSPACE;p.textSize=h*.13f
         p.color=when(state){Signal.LEARN->0xffb59aff;Signal.INVITE->0xffffc66d;Signal.THINK->0xff79a8ff;else->0xff99e9d0}.toInt()
-        if(state.mark.isNotBlank())c.drawText(state.mark,x+dw*.9f,h*.29f+step*sin(time*2).toFloat(),p)
+        if(state.mark.isNotBlank())c.drawText(state.mark.trim(),x+dw*.12f,h*.29f+step*sin(time*2).toFloat(),p)
     }
 }
 internal class Habitat(c:Context):View(c){

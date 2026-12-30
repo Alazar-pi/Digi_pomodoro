@@ -39,6 +39,7 @@ class FloatingDigiService:Service(){
     private lateinit var model:FloatingDigiModel
     private lateinit var core:AgentCore
     private lateinit var chat:FloatingChat
+    private lateinit var greeting:Greeting
     private var pet:PetView?=null
     private var params:WindowManager.LayoutParams?=null
     private var attached=false;private var lastTick=0L
@@ -80,7 +81,7 @@ class FloatingDigiService:Service(){
     override fun onCreate(){
         super.onCreate();wm=getSystemService(WindowManager::class.java)
         DigiMemory.identity(this)
-        chat=FloatingChat(this,wm)
+        chat=FloatingChat(this,wm);greeting=Greeting(this,wm)
         model=FloatingDigiModel(initialAvoid=DigiMemory.avoidance(this))
         val stored=DigiMemory.body(this);model.moveTo(stored.x,stored.y)
         model.restorePose(runCatching{FloatingDigiModel.Pose.valueOf(stored.pose)}.getOrDefault(FloatingDigiModel.Pose.AUTO))
@@ -127,6 +128,7 @@ class FloatingDigiService:Service(){
         try{wm.addView(view,p);attached=true}catch(e:Exception){pet=null;params=null;stopSelf()}
     }
     private fun hide(){
+        greeting.close()
         pet?.cancelGesture()
         chat.close()
         if(attached)runCatching{wm.removeViewImmediate(pet)}
@@ -192,7 +194,7 @@ class FloatingDigiService:Service(){
             if(now-cognitiveCheck>=30_000L||cognitiveCheck==0L){
                 cognitiveCheck=now;val r=DeviceResources.read(this@FloatingDigiService)
                 updateWake(r)
-                if(!chat.open)LocalBrain.tick(this@FloatingDigiService,screen,r.battery,r.charging)
+                if(!chat.open&&!touchActive&&!model.upset)LocalBrain.tick(this@FloatingDigiService,screen,r.battery,r.charging)
                 LocalBrain.refreshDownload(this@FloatingDigiService)
                 if(!screen&&!backgroundEnabled())LocalBrain.releaseIdle()
             }
@@ -207,6 +209,10 @@ class FloatingDigiService:Service(){
                     if(n!=size){chat.close();size=n}
                     signals=prefs().getBoolean("signals",true)
                     marker=LocalBrain.presence(this@FloatingDigiService)
+                    params?.let{p->
+                        greeting.update(!chat.open&&!touchActive&&!model.upset&&!model.walking&&now-lastInteraction>3000L,
+                            p.x,p.y,p.width){pet?.performClick()}
+                    }
                     val title=DigiMemory.identity(this@FloatingDigiService).name+", "+(if(model.upset)bodyLabel(model.mood.name) else marker.title+". Activa para conversar.")
                     if(pet?.contentDescription!=title)pet?.contentDescription=title
                 }
@@ -231,6 +237,7 @@ class FloatingDigiService:Service(){
     override fun onConfigurationChanged(config:android.content.res.Configuration){
         super.onConfigurationChanged(config)
         if(::chat.isInitialized)chat.close()
+        if(::greeting.isInitialized)greeting.close()
         if(attached)position()
     }
     override fun onDestroy(){
@@ -294,7 +301,7 @@ class FloatingDigiService:Service(){
                 this@FloatingDigiService.handler.removeCallbacks(finishTaps)
                 if(taps.expired(e.eventTime))finishTaps.run()
                 if(model.upset){detached=true;return true}
-                detached=false;lastInteraction=SystemClock.elapsedRealtime();touchActive=true
+                greeting.close();detached=false;lastInteraction=SystemClock.elapsedRealtime();touchActive=true
                 downX=e.rawX;downY=e.rawY;initialX=model.x;initialY=model.y
                 downAt=e.eventTime;moved=false;dragging=false
                 shakes.reset(downX/density,downY/density,downAt)
@@ -342,7 +349,7 @@ class FloatingDigiService:Service(){
         }
         override fun performClick():Boolean{
             if(model.upset)return false
-            resetTaps();super.performClick()
+            greeting.close();resetTaps();super.performClick()
             params?.let{chat.show(it.x,it.y,it.width)}
             return true
         }
@@ -400,12 +407,13 @@ class FloatingDigiService:Service(){
                 }
                 laugh->{
                     paint.typeface=Typeface.MONOSPACE;paint.textSize=11f;paint.color=0xff17241d.toInt()
-                    c.drawRect(18f,1f,50f,15f,paint);paint.color=ink;c.drawText("jiji",21f,12f,paint)
+                    paint.color=ink;c.drawText("♪",if(model.facingRight)13f else 45f,14f,paint)
                 }
                 annoyed||drag&&shakes.warning->{
                     val red=0xfff1a087.toInt()
-                    r(c,43f,7f,2f,6f,red);r(c,38f,8f,3f,2f,red)
-                    r(c,46f,8f,4f,2f,red);r(c,43f,15f,2f,2f,red)
+                    val ax=if(model.facingRight)18f else 50f
+                    r(c,ax,7f,2f,6f,red);r(c,ax-5,8f,3f,2f,red)
+                    r(c,ax+3,8f,4f,2f,red);r(c,ax,15f,2f,2f,red)
                 }
                 running->{
                     val side=if(model.facingRight)12f else 49f
@@ -420,7 +428,7 @@ class FloatingDigiService:Service(){
                 }
                 sleep&&signals->{
                     for(i in 0..1){
-                        val x=if(model.facingRight)43f+i*9 else 18f-i*9
+                        val x=if(model.facingRight)21f-i*8 else 41f+i*8
                         val y=18f-i*8+(sin(time*1.85+i)*1.6).roundToInt()
                         for(k in 0..4){
                             val a=if(k==0||k==4)x else x+4-k
@@ -437,28 +445,33 @@ class FloatingDigiService:Service(){
                         r(c,sx,sy,5f,1f,ink);r(c,sx+2,sy-2,1f,5f,ink)
                     }
                     val hearts=if(model.patsLeft>0)model.patsLeft else 1
-                    for(i in 0 until hearts){val x=26f+i*10;val y=7f-(if(animate&&joy)sin(time*5).toFloat()*2 else 0f)
+                    for(i in 0 until hearts){val x=if(model.facingRight)18f-i*9 else 43f+i*9;val y=7f-(if(animate&&joy)sin(time*5).toFloat()*2 else 0f)
                         r(c,x,y,3f,3f,0xfff3a4ae.toInt());r(c,x+4,y,3f,3f,0xfff3a4ae.toInt());r(c,x+1,y+2,5f,3f,0xfff3a4ae.toInt());r(c,x+3,y+5,1f,1f,0xfff3a4ae.toInt())}
                 }
-                drag||curious->{r(c,48f,7f,2f,6f,ink);r(c,48f,15f,2f,2f,ink)}
             }
-            if(signals&&!model.upset&&!sleep&&!hidden&&!drag&&!laugh&&!annoyed&&!joy&&!curious&&!model.wantsPats&&marker.mark.isNotEmpty()){
-                val tint=when(marker){
-                    Signal.INVITE->0xffffcf78.toInt()
-                    Signal.REST->0xffc1c7ff.toInt()
-                    Signal.LEARN->0xffb59aff.toInt()
-                    Signal.THINK,Signal.TALK->0xff79a8ff.toInt()
+            val gripping=drag&&!shakes.warning
+            val mark=when{
+                gripping||curious->"!"
+                !signals||model.upset||sleep||hidden||drag||laugh||joy||model.wantsPats||play->""
+                animate&&marker==Signal.THINK->".".repeat(1+(time*3).toInt()%3)
+                else->marker.mark.trim()
+            }
+            if(mark.isNotBlank()){
+                val tint=when{
+                    gripping||curious->ink
+                    marker==Signal.INVITE->0xffffcf78.toInt()
+                    marker==Signal.LEARN->0xffb59aff.toInt()
+                    marker==Signal.THINK||marker==Signal.TALK->0xff79a8ff.toInt()
                     else->0xff79e2b3.toInt()
                 }
-                val x=if(model.facingRight)47f else 1f
-                paint.color=0xff15231d.toInt()
-                c.drawRoundRect(x,1f,x+20f,18f,5f,5f,paint)
-                paint.color=tint
-                c.drawRoundRect(x+1.5f,2.5f,x+18.5f,16.5f,4f,4f,paint)
-                paint.color=0xff15231d.toInt();paint.typeface=Typeface.DEFAULT_BOLD;paint.textSize=13f
-                val glyph=if(animate&&marker==Signal.THINK)".".repeat(1+(time*3).toInt()%3) else marker.mark
-                c.drawText(glyph,x+10f-paint.measureText(glyph)/2,14f,paint)
-                if(marker==Signal.LEARN)for(i in 0..2)r(c,9f+i*6,17f-((time*8+i*5)%14).toFloat(),2f,2f,tint)
+                // Upper rear quadrant, mirrored with the sprite. Outline only the glyph.
+                val center=if(model.facingRight)18f else 50f
+                paint.typeface=Typeface.DEFAULT_BOLD;paint.textSize=13f
+                val x=center-paint.measureText(mark)/2
+                val y=if(mark=="…"||mark.startsWith("."))14f else 18f
+                paint.style=Paint.Style.STROKE;paint.strokeWidth=2.3f;paint.strokeJoin=Paint.Join.ROUND
+                paint.color=0xff10151c.toInt();c.drawText(mark,x,y,paint)
+                paint.style=Paint.Style.FILL;paint.color=tint;c.drawText(mark,x,y,paint)
             }
             if(SystemClock.elapsedRealtime()<poseNoticeUntil){
                 val label=when(model.manualPose){FloatingDigiModel.Pose.SIT->"sentado";FloatingDigiModel.Pose.LIE->"acostado";else->"libre"}

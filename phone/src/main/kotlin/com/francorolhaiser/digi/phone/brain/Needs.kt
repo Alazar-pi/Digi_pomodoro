@@ -1,0 +1,84 @@
+package com.francorolhaiser.digi.phone.brain
+
+internal data class Needs(val social:Int,val exploration:Int,val rest:Int){
+    fun choose(canChat:Boolean,canExplore:Boolean,canRest:Boolean,force:Boolean=false):Instinct?=when{
+        canRest&&rest>=100->Instinct.CONSERVACION
+        canChat&&social>=80->Instinct.SOCIABILIDAD
+        canExplore&&(force||exploration>=75)->Instinct.EXPLORACION
+        else->null
+    }
+    companion object{
+        const val MINUTE=60000L
+        fun levels(now:Long,contact:Long,experiment:Long,rested:Long,turns:Int,quiet:Boolean,sleeping:Boolean):Needs{
+            fun elapsed(since:Long,minutes:Int)=((now-since).coerceIn(0,minutes*MINUTE)*100/(minutes*MINUTE)).toInt()
+            return Needs(elapsed(contact,60),elapsed(experiment,4),
+                if(sleeping)0 else if(quiet)100 else maxOf(elapsed(rested,480),(turns.coerceIn(0,24)*100)/24))
+        }
+        val greetings=listOf("Hola, ¿cómo estás?", "¿Qué estás haciendo?", "¿Tienes un minuto para hablar?", "¿Cómo va tu día?", "¿Me cuentas algo de hoy?")
+        fun greeting(index:Int)=greetings[Math.floorMod(index,greetings.size)]
+    }
+}
+
+/** Conservative byte budget for a fresh LiteRT conversation. Keep the latest user message intact. */
+internal object ContextWindow {
+    fun size(s:String)=s.toByteArray(Charsets.UTF_8).size
+    fun clip(s:String,max:Int,tail:Boolean=false):String{
+        if(max<=0)return ""
+        if(size(s)<=max)return s
+        var i=if(tail)s.length else 0
+        var used=0
+        while(if(tail)i>0 else i<s.length){
+            val cp=if(tail)s.codePointBefore(i)else s.codePointAt(i)
+            val width=when{cp<=127->1;cp<=2047->2;cp<=65535->3;else->4}
+            if(used+width>max)break
+            used+=width;i+=if(tail)-Character.charCount(cp)else Character.charCount(cp)
+        }
+        return if(tail)s.substring(i)else s.substring(0,i)
+    }
+    fun chat(who:String,user:String,message:String,history:String,recall:String,abilities:String,summary:String):String{
+        val header="Eres ${who.take(32)}. Responde en español, brevemente. No simules acciones. Interlocutor: ${user.take(48)}."
+        val current="\nUsuario: $message"
+        val full=header+current
+        if(size(full)>1160)return "Responde en español."+current
+        var left=1160-size(full)
+        fun add(label:String,content:String,limit:Int,tail:Boolean=false):String{
+            val tag="\n$label: "
+            val data=clip(content,minOf(limit,left-size(tag)),tail).trim()
+            if(data.isEmpty())return ""
+            val line=tag+data
+            left-=size(line)
+            return line
+        }
+        val recent=add("Diálogo",history,420,true)
+        val related=add("Recuerdos",recall,230)
+        val past=add("Resumen",summary,150)
+        val self=add("Capacidades",abilities,190)
+        return header+self+related+past+recent+current
+    }
+    fun pressure(lines:List<String>)=lines.size>=8||size(lines.joinToString("\n"))>=1500
+}
+
+internal object MindChecks{
+    @JvmStatic fun main(args:Array<String>){
+        val now=1000*Needs.MINUTE
+        fun levels(min:Int,turns:Int=0,sleep:Boolean=false)=Needs.levels(now,now-min*Needs.MINUTE,now-min*Needs.MINUTE,now-min*Needs.MINUTE,turns,false,sleep)
+        check(levels(0).choose(true,true,true)==null)
+        check(levels(3).choose(true,true,true)==Instinct.EXPLORACION)
+        check(levels(47).social<80&&levels(48).choose(true,true,true)==Instinct.SOCIABILIDAD)
+        check(levels(48).choose(false,true,true)==Instinct.EXPLORACION)
+        check(levels(48,24).choose(true,true,true)==Instinct.CONSERVACION)
+        check(levels(480).rest==100&&levels(481,24,true).rest==0)
+        check(Needs.greeting(0)!=Needs.greeting(1))
+        val long="Hola 🌙".repeat(400)
+        for(i in 0..200)for(tail in listOf(true,false)){
+            val s=ContextWindow.clip(long,i,tail)
+            check(ContextWindow.size(s)<=i&&s.toByteArray().decodeToString()==s)
+        }
+        val msg="¿Me recuerdas?"
+        val chat=ContextWindow.chat("Digi","Franco",msg,long+"reciente",long,long,long)
+        check(chat.endsWith(msg)&&chat.contains("reciente")&&ContextWindow.size(chat)<=1160)
+        check(ContextWindow.pressure(listOf(long))&&ContextWindow.pressure(List(8){"a"}))
+        check(!ContextWindow.pressure(listOf("hola")))
+        println("MindChecks: needs, cooldown, rest priority, recent context, pressure and 402 UTF-8 cuts passed")
+    }
+}
