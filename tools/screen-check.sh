@@ -4,11 +4,11 @@ set -eu
 out="$PWD/build-manual/dist"
 sdk="${ANDROID_HOME:?}"
 export PATH="$sdk/platform-tools:$sdk/emulator:$sdk/cmdline-tools/latest/bin:$PATH"
-image='system-images;android-34;google_apis;x86_64'
+image='system-images;android-34;default;x86_64'
 df -h "$PWD"
 sdkmanager --install emulator "$image" >/dev/null
 # Free the native test weights and intermediates after all non-UI tests.
-rm -f "$PWD/build-qwen/model.safetensors"
+rm -rf -- build-qwen build-manual/{deps,classes,assets,dex,checks,packed.apk,base.apk}
 df -h "$PWD"
 export ANDROID_AVD_HOME="$RUNNER_TEMP/avds"
 mkdir -p "$ANDROID_AVD_HOME"
@@ -22,7 +22,7 @@ keytool -genkeypair -keystore "$RUNNER_TEMP/check.p12" -alias check -storepass a
 "$sdk/build-tools/35.0.0/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android --out "$RUNNER_TEMP/test.apk" "$out/Digi-unsigned.apk"
 acceleration=auto
 if [[ ! -w /dev/kvm ]]; then acceleration=off;fi
-"$sdk/emulator/emulator" -avd digi_check -accel "$acceleration" -partition-size 2048 -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -no-boot-anim -memory 2304 -cores 2 >"$RUNNER_TEMP/emulator.log" 2>&1 &
+"$sdk/emulator/emulator" -avd digi_check -accel "$acceleration" -partition-size 2048 -no-metrics -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -no-boot-anim -memory 2304 -cores 2 >"$RUNNER_TEMP/emulator.log" 2>&1 &
 pid=$!
 trap 'tail -35 "$RUNNER_TEMP/emulator.log"; timeout 4 adb logcat -d -b crash | tail -45; kill "$pid" || true' EXIT
 for i in $(seq 1 125); do
