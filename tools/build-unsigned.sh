@@ -103,5 +103,5 @@ PY
 cp "$bt/lib/apksigner.jar" "$out/dist/apksigner.jar"
 
 if [[ -n "${GITHUB_ACTIONS:-}" ]] && git log -1 --format=%s | grep -Fq '[ui-check]'; then
-  timeout 450 bash tools/screen-check.sh || echo "::warning::Emulator checks incomplete"
+  timeout 900 bash tools/screen-check.sh || echo "::warning::Emulator checks incomplete"
 fi

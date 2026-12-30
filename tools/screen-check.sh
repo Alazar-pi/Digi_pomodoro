@@ -27,7 +27,7 @@ if [[ ! -w /dev/kvm ]]; then acceleration=off;export ANDROID_I_WANT_MY_TCG=yes;f
 "$sdk/emulator/emulator" -avd digi_check -accel "$acceleration" -partition-size 2048 -feature -Vulkan -no-metrics -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -no-boot-anim -memory 2304 -cores 2 >"$RUNNER_TEMP/emulator.log" 2>&1 &
 pid=$!
 trap 'tail -35 "$RUNNER_TEMP/emulator.log"; timeout 4 adb logcat -d -b crash | tail -45; kill "$pid" || true' EXIT
-for i in $(seq 1 165); do
+for i in $(seq 1 210); do
  kill -0 "$pid" || exit 2
  if [[ "$(timeout 6 adb shell getprop sys.boot_completed 2>/dev/null|tr -d '\r')" == 1 ]]; then break;fi
  sleep 2
@@ -36,16 +36,16 @@ timeout 5 adb shell getprop sys.boot_completed | grep 1
 adb shell wm size 720x1440
 adb shell wm density 320
 adb shell input keyevent 82
-adb install -t "$RUNNER_TEMP/test.apk"
+adb install --no-incremental -t "$RUNNER_TEMP/test.apk"
 pkg=com.francorolhaiser.digipomodoro.v06betapreview
 adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
 adb shell appops set "$pkg" SYSTEM_ALERT_WINDOW allow
 adb shell am start -W -n "$pkg/com.francorolhaiser.digi.phone.PhoneActivity"
 snap(){
- sleep 2
+ sleep 5
+ adb exec-out screencap -p >"$out/$1.png"
  adb shell uiautomator dump /sdcard/view.xml >/dev/null
  adb exec-out cat /sdcard/view.xml >"$RUNNER_TEMP/view.xml"
- adb exec-out screencap -p >"$out/$1.png"
  grep -q "$pkg" "$RUNNER_TEMP/view.xml"
  echo "Screen $1 OK"
 }
