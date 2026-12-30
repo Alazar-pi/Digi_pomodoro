@@ -253,8 +253,10 @@ internal object LocalBrain {
         runtime(c,file)
         check(active(token)){"Operación cancelada"}
         status="Inferencia local"
-        val config=ConversationConfig(systemInstruction=Contents.of(DigiPrompts.BASE+" "+mode.instruction),
-            samplerConfig=SamplerConfig(topK=16,topP=0.8,temperature=0.2),
+        val config=ConversationConfig(systemInstruction=Contents.of(if(mode==Mode.CHAT)
+            "Eres una mascota digital que conversa en español. Responde al contenido del mensaje actual. Si te hacen una pregunta, contéstala directamente. No simules acciones."
+            else DigiPrompts.BASE+" "+mode.instruction),
+            samplerConfig=SamplerConfig(topK=16,topP=0.8,temperature=if(mode==Mode.CHAT)0.55 else 0.2),
             thinkingConfig=ThinkingConfig(enableThinking=false,thinkingTokenBudget=0),
             maxOutputToken=cap)
         val result=engine!!.createConversation(config).use{it.sendMessage(prompt).contents.contents.filterIsInstance<Content.Text>().joinToString(""){content->content.text}}.trim()
@@ -361,29 +363,39 @@ internal object LocalBrain {
             s.putLong("nap_until",0L)
             s.compress()
             val greeting=s.text("invite").takeIf{it in Needs.greetings}
-            val transcript=s.lines().joinToString("\n")+(greeting?.let{"\nDigi: "+it}?:"")
+            val transcript=Dialogue.clean(s.lines().joinToString("\n"))+(greeting?.let{"\nInvitación: "+it}?:"")
             val name=DigiMemory.identity(ctx).name
             s.observeUser(message)
             val user=s.text("user_name")
             val ask=user.isBlank()&&!s.flag("asked_name")
-            val self=CapabilityCatalog.describe(ctx,s)
-            val prompt=ContextWindow.chat(name,user,message,transcript,s.recall(message),self,s.carry())
-            reply=try{infer(ctx,prompt,token,256,mode=Mode.CHAT)}catch(e:Exception){
-                if(!active(token)||!Regex("context|token|length|sequence|too long",RegexOption.IGNORE_CASE).containsMatchIn(e.message.orEmpty()))throw e
-                unload()
-                infer(ctx,"En español. Usuario: "+message,token,128,mode=Mode.CHAT)
-            }
-            if(s.flag("style")&&s.number("style_v")>0&&TrainWeights.ready(ctx)){
-                val first=reply
-                reply=runCatching{
-                    val alt=infer(ctx,"Usa un tono cercano y otra formulación breve, sin cambiar los hechos.\n"+prompt,token,256,mode=Mode.CHAT)
-                    check(first!=alt){"Opciones idénticas"}
+            if(Dialogue.identity(message)){
+                reply="Me llamo $name. Soy tu compañero digital."
+            }else{
+                val self=CapabilityCatalog.describe(ctx,s)
+                val prompt=ContextWindow.chat(name,user,message,transcript,Dialogue.clean(s.recall(message)),self,Dialogue.clean(s.carry()))
+                val retry="Te llamas $name. Contesta en español sin saludar. "+
+                    (if(Dialogue.topic(message))"Propón un tema concreto y haz una pregunta. " else "")+"Mensaje actual: "+message
+                reply=try{infer(ctx,prompt,token,256,mode=Mode.CHAT)}catch(e:Exception){
+                    if(!active(token)||!Regex("context|token|length|sequence|too long",RegexOption.IGNORE_CASE).containsMatchIn(e.message.orEmpty()))throw e
                     unload()
-                    status="Qwen · comparando respuestas"
-                    Style.choose(ctx,s,message,first,alt)
-                }.getOrElse{s.put("style_chat","Respuesta original · "+it.javaClass.simpleName);first}
-                check(active(token))
+                    infer(ctx,retry,token,128,mode=Mode.CHAT)
+                }
+                if(Dialogue.reject(message,reply)){
+                    reply=infer(ctx,retry,token,192,mode=Mode.CHAT)
+                    if(Dialogue.reject(message,reply))reply=Dialogue.fallback(message)
+                }else if(s.flag("style")&&s.number("style_v")>0&&TrainWeights.ready(ctx)){
+                    val first=reply
+                    reply=runCatching{
+                        val alt=infer(ctx,"Usa un tono cercano y otra formulación breve, sin cambiar los hechos.\n"+prompt,token,256,mode=Mode.CHAT)
+                        check(!Dialogue.reject(message,alt)&&first!=alt){"Opciones idénticas"}
+                        unload()
+                        status="Qwen · comparando respuestas"
+                        Style.choose(ctx,s,message,first,alt)
+                    }.getOrElse{s.put("style_chat","Respuesta original · "+it.javaClass.simpleName);first}
+                    check(active(token))
+                }
             }
+            check(active(token))
             if(ask){reply += "\n¿Cómo prefieres que te llame?";s.flag("asked_name",true,true);s.flag("awaiting_name",true,true)}
             if(greeting!=null)s.chat(name,greeting)
             s.chat("Tú",message);s.chat(name,reply);contact(s);s.compress()

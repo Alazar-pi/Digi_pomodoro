@@ -7,8 +7,8 @@ android {
         applicationId = "com.francorolhaiser.digipomodoro.v06betapreview"
         minSdk = 28
         targetSdk = 34
-        versionCode = 33
-        versionName = "0.7.2"
+        versionCode = 34
+        versionName = "0.7.3"
     }
     val betaKey = providers.environmentVariable("DIGI_KEYSTORE_PATH").orNull
     if (!betaKey.isNullOrBlank()) {

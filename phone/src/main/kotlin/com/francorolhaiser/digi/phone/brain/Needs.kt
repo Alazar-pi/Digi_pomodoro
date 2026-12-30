@@ -36,8 +36,8 @@ internal object ContextWindow {
         return if(tail)s.substring(i)else s.substring(0,i)
     }
     fun chat(who:String,user:String,message:String,history:String,recall:String,abilities:String,summary:String):String{
-        val header="Eres ${who.take(32)}. Responde en español, brevemente. No simules acciones. Interlocutor: ${user.take(48)}."
-        val current="\nUsuario: $message"
+        val header="Eres ${who.take(32)}. Contesta el último mensaje en español. Evita repetir saludos. No simules acciones. Interlocutor: ${user.take(48)}."
+        val current="\nMensaje actual: $message"
         val full=header+current
         if(size(full)>1160)return "Responde en español."+current
         var left=1160-size(full)
@@ -56,6 +56,25 @@ internal object ContextWindow {
         return header+self+related+past+recent+current
     }
     fun pressure(lines:List<String>)=lines.size>=8||size(lines.joinToString("\n"))>=1500
+}
+
+internal object Dialogue {
+    private fun words(text:String)=java.text.Normalizer.normalize(text.lowercase(),java.text.Normalizer.Form.NFD)
+        .replace(Regex("\\p{M}+"),"").replace(Regex("[^a-z0-9]+")," ").trim()
+    private val hello=Regex("(?:hola+|holi|buenas|buenos dias|buenas tardes|buenas noches|hey|hello|hi|saludos|buen dia)(?: de nuevo)?")
+    private fun question(text:String)=words(text).replaceFirst(Regex("^(?:hola+|buenas|hey) "),"")
+    fun identity(text:String)=question(text) in setOf("como te llamas","como te llamas vos","cual es tu nombre","tu nombre","quien sos","quien eres","quien sos vos","como te llamabas")
+    fun topic(text:String)=question(text) in setOf("de que te gustaria hablar","de que quieres hablar","de que queres hablar","de que hablamos")
+    fun reject(message:String,answer:String):Boolean{
+        val output=words(answer)
+        return answer.isBlank() || (hello.matches(output)&&!hello.matches(words(message))&&
+            !words(message).matches(Regex("(?:di|deci|escribe|repite|decime) hola")))
+    }
+    fun clean(text:String)=text.split(Regex("\\n| · ")).filterNot{
+        it.contains(": ")&&it.substringBefore(": ")!="Tú"&&hello.matches(words(it.substringAfter(": ")))
+    }.joinToString("\n")
+    fun fallback(message:String)=if(topic(message)) "Me gustaría hablar de lo que te da curiosidad. ¿Qué fue lo último que te sorprendió?"
+        else "No entendí bien tu mensaje. ¿Puedes explicármelo de otra forma?"
 }
 
 internal object MindChecks{
@@ -79,6 +98,16 @@ internal object MindChecks{
         check(chat.endsWith(msg)&&chat.contains("reciente")&&ContextWindow.size(chat)<=1160)
         check(ContextWindow.pressure(listOf(long))&&ContextWindow.pressure(List(8){"a"}))
         check(!ContextWindow.pressure(listOf("hola")))
+        for(m in listOf("quien sos","hola cómo te llamas?", "¿Cómo te llamas?", "cómo te llamas")){
+            check(Dialogue.identity(m)&&Dialogue.reject(m,"¡Hola!"))
+        }
+        check(!Dialogue.identity("¿Cómo te llamas y qué puedes hacer?"))
+        check(Dialogue.topic("de que te gustaría hablar?"))
+        check(Dialogue.reject("de que te gustaría hablar?", "Hola."))
+        check(!Dialogue.reject("hola", "¡Hola!"))
+        check(!Dialogue.reject("qué es Fourier", "Hola. Es una transformación matemática."))
+        check(Dialogue.clean("Digi: Hola. · Roko: Hola.\nTú: Hola\nRoko: Hablemos")=="Tú: Hola\nRoko: Hablemos")
+        println("Dialogue: identity, topic, greeting loop, mixed prompts and history passed")
         println("MindChecks: needs, cooldown, rest priority, recent context, pressure and 402 UTF-8 cuts passed")
     }
 }

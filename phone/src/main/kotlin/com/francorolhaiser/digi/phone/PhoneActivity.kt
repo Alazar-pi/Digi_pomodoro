@@ -320,6 +320,19 @@ class PhoneActivity:Activity(){
         }
         currentChat=pageBox.addText("",13f,accent)
         if(!LocalBrain.hasModel(this))root.addButton("Configurar modelo en Mente"){expanded.add("Biblioteca de modelos");go(2)}
+        root.addButton("Copiar chat"){
+            val chat=LocalBrain.store(this).rows("chat",24).joinToString("\n\n"){
+                it.optString("role")+": "+it.optString("text")
+            }
+            if(chat.isNotBlank()){
+                val clip=android.content.ClipData.newPlainText("Chat de Digi",chat)
+                if(android.os.Build.VERSION.SDK_INT>=33)clip.description.extras=android.os.PersistableBundle().apply{
+                    putBoolean("android.content.extra.IS_SENSITIVE",true)
+                }
+                (getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(clip)
+            }
+            android.widget.Toast.makeText(this,if(chat.isBlank())"El chat está vacío" else "Chat copiado",android.widget.Toast.LENGTH_SHORT).show()
+        }
         chatLog=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         root.addView(chatLog);lastChatSnapshot=""
         val bar=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}

@@ -65,7 +65,7 @@ internal class BrainStore(context:Context){
     /** Retain the original evidence, not an invented summary. Only explicit personal information is selected. */
     @Synchronized fun observeUser(message:String){
         val explicit=Regex("(?i)^(?:me llamo|mi nombre es|llámame|llamame) +([\\p{L}][\\p{L} .'-]{0,48})[.!]?$").matchEntire(message.trim())
-        val shortName=if(text("user_name").isBlank()&&flag("awaiting_name")&&message.matches(Regex("[\\p{L}][\\p{L}'-]{1,24}(?: [\\p{L}'-]{2,24})?"))&&message.lowercase() !in listOf("no","hola","no sé","no quiero","gracias"))message else null
+        val shortName=if(text("user_name").isBlank()&&flag("awaiting_name")&&!Dialogue.identity(message)&&!Regex("(?i)^(?:quién|quien|qué|que|cómo|como|dónde|donde|cuándo|cuando|hola|por|de|cuál|cual|me|te)\\b").containsMatchIn(message)&&message.matches(Regex("[\\p{L}][\\p{L}'-]{1,24}(?: [\\p{L}'-]{2,24})?"))&&message.lowercase() !in listOf("no","hola","no sé","no quiero","gracias"))message else null
         val name=explicit?.groupValues?.get(1)?.trim()?.trimEnd('.')?:shortName
         if(name!=null){put("user_name",name);flag("awaiting_name",false,true)}
         else if(flag("awaiting_name"))flag("awaiting_name",false,true)
