@@ -80,6 +80,21 @@ internal object Dialogue {
 internal object MindChecks{
     @JvmStatic fun main(args:Array<String>){
         LabPlan.verify()
+        check(Guide.children("").size==5)
+        check(Guide.manual().keys.none{it.contains("identity")})
+        check(Guide.parse("agranda tu widget")==Action("size","+"))
+        check(Guide.parse("no agrandes tu widget")==null)
+        check(Guide.parse("no me molestes durante dos horas")==Action("quiet","120"))
+        check(Guide.steps("Hazte más pequeño y ve a dormir").map{Guide.parse(it)?.id}==listOf("size","sleep"))
+        check(Guide.parse("muévete a la izquierda")==Action("move","izquierda"))
+        check(Guide.parse("¿Dónde estás guardado?")?.id=="storage")
+        check(Guide.parse("Guarda nota ideas/radio: antena")==Action("write","ideas/radio","antena"))
+        for(key in listOf("../identity","/secret","lab/x","carpeta/../ruta","workplace","experimentos","identidad"))check(runCatching{Guide.path(key)}.isFailure)
+        val choices=listOf("mente","modelo","ubicación").iterator()
+        check(Guide.browse("consulta"){choices.next()}?.id=="storage")
+        check(Social.grow(0.0,7200000,7200000.0)==.5)
+        check(kotlin.math.abs((1..6).fold(1.0){n,_->Social.satisfy(n,6.0)}-.5)<0.00001)
+        println("Digi: guides, access boundaries, actions, social adaptation checked")
         val now=1000*Needs.MINUTE
         fun levels(min:Int,turns:Int=0,sleep:Boolean=false)=Needs.levels(now,now-min*Needs.MINUTE,now-min*Needs.MINUTE,now-min*Needs.MINUTE,turns,false,sleep)
         check(levels(0).choose(true,true,true)==null)

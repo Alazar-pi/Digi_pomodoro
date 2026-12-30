@@ -58,8 +58,9 @@ internal class FloatingChat(private val c:Context,private val wm:WindowManager){
         val row=memory.rows("chat",1).lastOrNull()
         val updated=listOf(invite,row?.toString(),busy,pending,state).joinToString()
         inviteRow?.visibility=if(invite.isBlank()||busy)View.GONE else View.VISIBLE
-        send?.isEnabled=!pending&&!busy
-        send?.alpha=if(busy||pending).5f else 1f
+        send?.text=if(pending)"Cancelar" else "Enviar"
+        send?.isEnabled=pending||!busy
+        send?.alpha=if(busy&&!pending).5f else 1f
         if(snapshot==updated)return
         snapshot=updated
         setResponse(when{
@@ -178,6 +179,7 @@ internal class FloatingChat(private val c:Context,private val wm:WindowManager){
         step.run()
     }
     private fun submit(){
+        if(pending){LocalBrain.cancel();return}
         val message=input?.text?.toString()?.trim().orEmpty();if(message.isBlank()||pending)return
         if(!LocalBrain.chat(c,message){reply->h.post{
             pending=false;last=SystemClock.elapsedRealtime();send?.isEnabled=true
@@ -186,7 +188,7 @@ internal class FloatingChat(private val c:Context,private val wm:WindowManager){
         }}){
             setResponse(if(LocalBrain.hasModel(c))"Estoy ocupado. Intenta nuevamente." else "Necesito que instales mi modelo desde Mente.");return
         }
-        pending=true;send?.isEnabled=false;input?.setText("");setResponse("Pensando…")
+        pending=true;send?.text="Cancelar";send?.isEnabled=true;input?.setText("");setResponse("Pensando…")
         panel?.requestFocus()
         input?.let{c.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(it.windowToken,0)}
     }

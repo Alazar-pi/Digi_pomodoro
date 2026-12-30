@@ -7,8 +7,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Bounded private memory, kept separately from v0.55 identity and avoidance. */
-internal class BrainStore(context:Context){
-    private val p=context.getSharedPreferences(StorageContract.COGNITION,Context.MODE_PRIVATE)
+internal class BrainStore(context:Context,scope:String=StorageContract.COGNITION){
+    private val p=context.getSharedPreferences(scope,Context.MODE_PRIVATE)
     fun styleCommit(v:Int,prev:Int,batch:Long)=p.edit().putInt("style_v",v).putInt("style_prev",prev).putLong("style_done",batch).commit()
     fun qCommit(v:Int,prev:Int)=p.edit().putInt("q_revision",v).putInt("q_prev",prev).commit()
     fun flag(k:String,d:Boolean=false)=p.getBoolean(k,d)
@@ -75,6 +75,16 @@ internal class BrainStore(context:Context){
     /** Retain the original evidence, not an invented summary. Only explicit personal information is selected. */
     @Synchronized fun observeUser(message:String){
         if(Regex("(?i)^(recuerda|recordá|acuérdate|me gusta|no me gusta|prefiero|mi cumpleaños|vivo en|estudio|soy)\\b").containsMatchIn(message.trim())){
+            val stats=JSONObject(text("reinforcement","{}"))
+            val now=System.currentTimeMillis()
+            val day=java.text.SimpleDateFormat("yyyyMMdd",java.util.Locale.US).format(java.util.Date(now))
+            val key=java.security.MessageDigest.getInstance("SHA-256").digest(Guide.norm(message).toByteArray()).take(12).joinToString(""){"%02x".format(it)}
+            val item=stats.optJSONObject(key)?:JSONObject()
+            if(day!=item.optString("day"))item.put("days",item.optInt("days")+1)
+            item.put("day",day).put("last",now)
+            stats.put(key,item)
+            if(stats.length()>256)stats.keys().asSequence().minByOrNull{stats.getJSONObject(it).getLong("last")}?.let{stats.remove(it)}
+            put("reinforcement",stats.toString())
             append("memory_pending",JSONObject().put("time",System.currentTimeMillis()).put("kind","Usuario").put("text",message.take(500)),128)
         }
     }

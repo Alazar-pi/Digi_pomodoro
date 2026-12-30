@@ -25,7 +25,7 @@ internal class Greeting(private val c:Context,private val wm:WindowManager){
         val at=s.long("invite_at")
         val message=s.text("invite")
         val age=System.currentTimeMillis()-at
-        if(!allowed||!s.flag("enabled")||!s.flag("social")||message !in Needs.greetings||
+        if(System.currentTimeMillis()<s.long("quiet_until")||!allowed||!s.flag("enabled")||!s.flag("social")||message !in Needs.greetings||
             age !in 0L..(15*Needs.MINUTE)||LocalBrain.sleeping(c)){
             close();return
         }
@@ -54,6 +54,7 @@ internal class Greeting(private val c:Context,private val wm:WindowManager){
         if(runCatching{wm.addView(text,params)}.isSuccess){
             prompt=text;shown=at;deadline=SystemClock.elapsedRealtime()+12000L
             s.putLong("invite_shown",at)
+            com.francorolhaiser.digi.phone.brain.Social.shown(s)
         }
     }
 }

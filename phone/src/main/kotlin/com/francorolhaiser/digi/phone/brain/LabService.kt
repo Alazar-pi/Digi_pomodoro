@@ -12,6 +12,8 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal object Lab {
+    @Volatile var mode="classic"
+    @Volatile var total=LabPlan.total
     val running=AtomicBoolean(false)
     @Volatile var cancel=false
     @Volatile var label=""
@@ -20,13 +22,14 @@ internal object Lab {
     fun restore(c:Context){
         if(!running.get()&&label.isEmpty()&&file(c).exists())runCatching{
             val saved=JSONObject(file(c).readText())
+            total=saved.optInt("total",57)
             count=saved.getJSONArray("turns").length()
             label=if(saved.optString("status")=="running")"Interrumpido · resultados parciales" else saved.getString("summary")
         }
     }
     fun evaluate(c:Context,modelBytes:Long,gpu:Boolean,alive:()->Boolean,notify:()->Unit,generate:(Request)->Pair<String,Int>){
         val rows=JSONArray()
-        val result=JSONObject().put("version","0.7.4").put("modelBytes",modelBytes).put("backend",if(gpu)"GPU" else "CPU")
+        val result=JSONObject().put("version","0.7.5").put("modelBytes",modelBytes).put("backend",if(gpu)"GPU" else "CPU")
             .put("started",System.currentTimeMillis()).put("temperature",0.55).put("topK",16).put("topP",0.8)
             .put("maxOutput",ConversationPlan.output).put("window",2048).put("total",LabPlan.total).put("turns",rows)
             .put("protocol","A mínimo sin historial · B identidad e historial · C prompt 0.7.3 con datos simulados. Sin reglas de respuesta. Latencia incluye creación de conversación. Coincidencias heurísticas.")
@@ -94,12 +97,14 @@ class LabService:Service(){
         val open=PendingIntent.getActivity(this,741,Intent(this,PhoneActivity::class.java),flags)
         val stop=PendingIntent.getService(this,742,Intent(this,LabService::class.java).setAction("cancel"),flags)
         return Notification.Builder(this,"lab").setSmallIcon(R.drawable.ic_digi_notification)
-            .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open).setContentTitle("Laboratorio · ${Lab.count}/${LabPlan.total}")
-            .setContentText(Lab.label).setProgress(LabPlan.total,Lab.count,false).addAction(0,"Cancelar",stop).build()
+            .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open).setContentTitle("Laboratorio · ${Lab.count}/${Lab.total}")
+            .setContentText(Lab.label).setProgress(Lab.total,Lab.count,false).addAction(0,"Cancelar",stop).build()
     }
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
-        if(intent?.action=="cancel"){Lab.cancel=true;if(!owner)stopSelf();return START_NOT_STICKY}
+        if(intent?.action=="cancel"){Lab.cancel=true;if(owner)LocalBrain.cancel();if(!owner)stopSelf();return START_NOT_STICKY}
         if(!Lab.running.compareAndSet(false,true))return START_NOT_STICKY
+        Lab.mode=intent?.getStringExtra("mode")?:"classic"
+        Lab.total=if(Lab.mode=="classic")LabPlan.total else Trials.total(Lab.mode)
         owner=true;Lab.cancel=false;Lab.count=0;Lab.label="Preparando el modelo"
         val nm=getSystemService(NotificationManager::class.java)
         try{

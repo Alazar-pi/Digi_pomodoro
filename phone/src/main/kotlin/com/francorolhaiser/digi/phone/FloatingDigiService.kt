@@ -51,6 +51,7 @@ class FloatingDigiService:Service(){
     private var cachedResources:com.francorolhaiser.digi.phone.resources.ResourceSnapshot?=null
     private var touchActive=false
     private var size=56
+    private var moveStamp=0L
     private var marker=Signal.READY
     private var signals=true
     private var nextSignal=0L
@@ -206,7 +207,13 @@ class FloatingDigiService:Service(){
                 if(now>=nextSignal){
                     nextSignal=now+500
                     val n=overlaySize(prefs().getInt("pet_size",56))
-                    if(n!=size){chat.close();size=n}
+                    if(n!=size)size=n
+                    val stamp=prefs().getLong("agent_move",0)
+                    if(stamp!=moveStamp&&!touchActive){
+                        moveStamp=stamp
+                        val b=DigiMemory.body(this@FloatingDigiService)
+                        model.moveTo(b.x,b.y)
+                    }
                     signals=prefs().getBoolean("signals",true)
                     marker=LocalBrain.presence(this@FloatingDigiService)
                     params?.let{p->
@@ -283,6 +290,7 @@ class FloatingDigiService:Service(){
                     android.os.Handler(Looper.getMainLooper()).postDelayed({tone.release()},220)
                     tone.startTone(android.media.ToneGenerator.TONE_PROP_BEEP,80)
                 }
+                com.francorolhaiser.digi.phone.brain.Social.event(LocalBrain.store(this@FloatingDigiService),"pat")
                 decide(Event.TOUCH)
             }
         }

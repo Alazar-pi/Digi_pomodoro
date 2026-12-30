@@ -9,7 +9,7 @@ internal object ConversationPlan {
     const val legacy="Eres una mascota digital que conversa en español. Responde al contenido del mensaje actual. Si te hacen una pregunta, contéstala directamente. No simules acciones."
     fun simple(name:String,user:String,message:String,history:List<Turn>,memory:String=""):Request{
         val identity="Eres "+name.take(32)+", una mascota digital curiosa. "+
-            (if(user.isBlank())"" else "Tu interlocutor se llama "+user.take(48)+". ")+
+            (if(user.isBlank())"" else "La persona que escribe se llama "+user.take(48)+". Ese es su nombre, no el tuyo. ")+
             "Conversa en español de forma natural y breve. Responde al último mensaje sin repetir saludos ni inventar acciones."
         val system=identity+if(memory.isBlank())"" else "\nNotas anteriores, solo como referencia:\n"+ContextWindow.clip(memory,530)
         return Request(system,message,history)
@@ -63,6 +63,8 @@ internal object LabPlan {
             else->return "manual"
         }
         val tokens=Regex("[\\p{L}0-9]+").findAll(a.lowercase()).map{it.value}.toList()
+        if(b==1&&i==2&&a.lowercase().contains("me llamo"))return "manual"
+        if(b==3&&i==2&&"sobrarían" in tokens)return "manual"
         val hit=tokens.any{it in target.split("|")}
         val ambiguous=when(b){
             1->tokens.contains(if(i==1)"luz" else "nilo")
