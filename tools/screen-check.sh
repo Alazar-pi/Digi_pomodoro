@@ -4,7 +4,12 @@ set -eu
 out="$PWD/build-manual/dist"
 sdk="${ANDROID_HOME:?}"
 export PATH="$sdk/platform-tools:$sdk/emulator:$sdk/cmdline-tools/latest/bin:$PATH"
-image='system-images;android-34;default;x86_64'
+sdkmanager --list >"$RUNNER_TEMP/images.txt"
+for spec in "28;default" "28;google_apis" "29;default" "30;default" "34;default"; do
+  image="system-images;android-$spec;x86_64"
+  if grep -Fq "$image" "$RUNNER_TEMP/images.txt"; then break;fi
+done
+echo "Test image $image"
 df -h "$PWD"
 sdkmanager --install emulator "$image" >/dev/null
 # Free the native test weights and intermediates after all non-UI tests.
@@ -15,8 +20,8 @@ mkdir -p "$ANDROID_AVD_HOME"
 avd="$ANDROID_AVD_HOME/digi_check.avd"
 echo no | avdmanager create avd -n digi_check -p "$avd" -k "$image" -d pixel_4 --force
 test -f "$avd/config.ini"
-printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-34\n' "$avd" >"$ANDROID_AVD_HOME/digi_check.ini"
-sed -i 's/^disk.dataPartition.size.*/disk.dataPartition.size=2048M/;s/^hw.lcd.width.*/hw.lcd.width=720/;s/^hw.lcd.height.*/hw.lcd.height=1440/;s/^hw.lcd.density.*/hw.lcd.density=320/' "$avd/config.ini"
+printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-%s\n' "$avd" "${spec%%;*}" >"$ANDROID_AVD_HOME/digi_check.ini"
+sed -i 's/^disk.dataPartition.size.*/disk.dataPartition.size=2048M/;s/^hw.lcd.width.*/hw.lcd.width=540/;s/^hw.lcd.height.*/hw.lcd.height=1080/;s/^hw.lcd.density.*/hw.lcd.density=240/' "$avd/config.ini"
 emulator -list-avds
 keytool -genkeypair -keystore "$RUNNER_TEMP/check.p12" -alias check -storepass android -keypass android -keyalg RSA -dname CN=Temporary -validity 3
 "$sdk/build-tools/35.0.0/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android --out "$RUNNER_TEMP/test.apk" "$out/Digi-unsigned.apk"
@@ -33,12 +38,15 @@ for i in $(seq 1 210); do
  sleep 2
 done
 timeout 5 adb shell getprop sys.boot_completed | grep 1
-adb shell wm size 720x1440
-adb shell wm density 320
+adb shell wm size 540x1080
+adb shell wm density 240
+adb shell settings put global window_animation_scale 0
+adb shell settings put global transition_animation_scale 0
+adb shell settings put global animator_duration_scale 0
 adb shell input keyevent 82
 adb install --no-streaming -t "$RUNNER_TEMP/test.apk"
 pkg=com.francorolhaiser.digipomodoro.v06betapreview
-adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
+if [[ $(adb shell getprop ro.build.version.sdk | tr -d "\r") -ge 33 ]]; then adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS; fi
 adb shell appops set "$pkg" SYSTEM_ALERT_WINDOW allow
 adb shell am start -W -n "$pkg/com.francorolhaiser.digi.phone.PhoneActivity"
 snap(){
@@ -61,6 +69,11 @@ else: raise SystemExit("Missing "+sys.argv[2])
 PY
 }
 snap inicio
+if tap Dormir; then
+  snap descanso
+  tap Despertar || true
+  snap despierto
+fi
 tap Chat
 snap chat
 tap Mente
@@ -69,7 +82,7 @@ tap Sistema
 snap ajustes
 tap 'Activar Digi'
 snap flotante
-tap 'Activa para conversar' 2 || adb shell 'input tap 554 1060; input tap 554 1060'
+tap 'Activa para conversar' 2 || adb shell 'input tap 416 795; input tap 416 795'
 sleep 1; adb exec-out screencap -p >"$out/vineta.png"
 adb shell uiautomator dump /sdcard/view.xml >/dev/null
 adb exec-out cat /sdcard/view.xml >"$RUNNER_TEMP/view.xml"

@@ -294,7 +294,7 @@ class FloatingDigiService:Service(){
             val animate=DigiMemory.prefs(context).getBoolean("animation",true)
             val time=if(animate)SystemClock.elapsedRealtime()/1000.0 else 0.0
             val mood=model.mood
-            val sleep=mood==FloatingDigiModel.Mood.SLEEP
+            val sleep=mood==FloatingDigiModel.Mood.SLEEP||marker==Signal.REST&&mood!=FloatingDigiModel.Mood.DRAG
             val lying=sleep||mood==FloatingDigiModel.Mood.LIE||model.manualPose==FloatingDigiModel.Pose.LIE
             val seated=mood==FloatingDigiModel.Mood.SIT||model.manualPose==FloatingDigiModel.Pose.SIT
             val laugh=mood==FloatingDigiModel.Mood.LAUGH
@@ -321,10 +321,7 @@ class FloatingDigiService:Service(){
             fun drawPose(){
                 when{
                     lying||hidden->c.drawBitmap(portrait.resting(sleep,time),Rect(0,0,118,44),RectF(-23f,-17f,23f,0f),paint)
-                    seated->{
-                        c.drawBitmap(sheet,Rect(frame*88,0,(frame+1)*88,76),RectF(-17f,-31f,17f,-2f),paint)
-                        c.drawBitmap(sheet,Rect(frame*88,76,(frame+1)*88,94),RectF(-17f,-4f,17f,0f),paint)
-                    }
+                    seated->c.drawBitmap(portrait.seatedFrame(frame),Rect(0,0,88,82),RectF(-17f,-32f,17f,0f),paint)
                     else->c.drawBitmap(sheet,src,dst,paint)
                 }
             }
@@ -334,6 +331,7 @@ class FloatingDigiService:Service(){
             c.restore()
             val ink=0xffe7efbc.toInt()
             when{
+                sleep&&!signals->Unit
                 hidden->{
                     // A small shaded nook at the screen edge. Non-touchable while hiding.
                     val x=if(model.x<.5f)3f else 49f

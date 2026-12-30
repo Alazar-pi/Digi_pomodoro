@@ -1,6 +1,12 @@
 package com.francorolhaiser.digi.phone.brain
 
 import android.app.job.*
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import com.francorolhaiser.digi.phone.PhoneActivity
+import com.francorolhaiser.digi.phone.R
 import android.content.*
 import android.net.*
 import android.os.*
@@ -17,6 +23,20 @@ internal object TransferRules {
         val (a,b,n)=m.destructured
         return a.toLongOrNull()==offset && (b.toLongOrNull()?:-1L) in offset until total && n.toLongOrNull()==total
     }
+    fun append(part:File,source:InputStream,total:Long,active:()->Boolean,progress:(Long)->Unit){
+        var count=part.length()
+        FileOutputStream(part,true).use{dst->
+            val buf=ByteArray(131072)
+            while(active()){
+                val n=source.read(buf)
+                if(n<0||!active())break
+                check(count+n<=total){"Archivo inesperado"}
+                dst.write(buf,0,n);count+=n
+                progress(count)
+            }
+            dst.fd.sync()
+        }
+    }
     fun percent(bytes:Long,total:Long)=(bytes.coerceIn(0,total)*100/total).toInt()
     @JvmStatic fun main(args:Array<String>){
         check(accepts(200,null,0,100))
@@ -27,7 +47,21 @@ internal object TransferRules {
         check(!accepts(206,null,40,100))
         check(!accepts(416,null,40,100))
         check(percent(2583085056L,2583085056L)==100)
-        println("TransferRules: 8 range and progress checks passed")
+        val f=File.createTempFile("digi-resume",".part")
+        try{
+            val data=ByteArray(480001){(it%251).toByte()}
+            var run=true
+            append(f,data.inputStream(),data.size.toLong(),{run}){run=false}
+            val offset=f.length().toInt()
+            check(offset in 1 until data.size)
+            check(f.readBytes().contentEquals(data.copyOf(offset)))
+            check(accepts(206,"bytes $offset-480000/480001",offset.toLong(),480001))
+            append(f,ByteArrayInputStream(data,offset,data.size-offset),480001,{true}){}
+            check(f.readBytes().contentEquals(data))
+            check(runCatching{append(f,byteArrayOf(1).inputStream(),480001,{true}){}}.isFailure)
+            check(f.length()==480001L)
+        }finally{f.delete()}
+        println("TransferRules: 8 range/progress checks and 6 file interruption/resume checks passed")
     }
 }
 
@@ -59,6 +93,7 @@ internal object LibraryModels {
     fun Transfer.pause(c:Context,reason:String="En pausa"){
         prefs(c).edit().putBoolean(key,false).putString(key+".state",reason).commit()
         c.getSystemService(JobScheduler::class.java).cancel(jobId())
+        c.getSystemService(NotificationManager::class.java).cancel(jobId())
     }
     fun reconcile(c:Context){
         for(t in all)with(t){
@@ -72,6 +107,21 @@ internal object LibraryModels {
 }
 
 class ModelJob:JobService(){
+    private fun notice(t:Transfer,text:String,count:Long?=null){
+        runCatching{
+            val nm=getSystemService(NotificationManager::class.java)
+            if(!nm.areNotificationsEnabled())return
+            val channel="digi_models"
+            nm.createNotificationChannel(NotificationChannel(channel,"Modelos de Digi",NotificationManager.IMPORTANCE_LOW))
+            val id=with(LibraryModels){t.jobId()}
+            val intent=Intent(this,PhoneActivity::class.java).putExtra("panel",2)
+            val builder=Notification.Builder(this,channel).setSmallIcon(R.drawable.ic_digi_notification)
+                .setContentTitle(t.label).setContentText(text).setOnlyAlertOnce(true).setAutoCancel(true)
+                .setContentIntent(PendingIntent.getActivity(this,id,intent,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            if(count!=null)builder.setProgress(100,TransferRules.percent(count,t.size),false)
+            nm.notify(id,builder.build())
+        }
+    }
     private class Session { @Volatile var stopped=false }
     private val jobs=ConcurrentHashMap<Int,Session>()
     private val main=Handler(Looper.getMainLooper())
@@ -94,7 +144,7 @@ class ModelJob:JobService(){
             }catch(e:Exception){result=e.message?.take(100)?:"Error de descarga"}
             main.post{
                 if(jobs.remove(p.jobId,session)&&!session.stopped&&prefs(c).getBoolean(t.key,false)){
-                    t.note(c,result)
+                    t.note(c,result);notice(t,result)
                     if(!retry)prefs(c).edit().putBoolean(t.key,false).commit()
                     jobFinished(p,retry)
                 }
@@ -105,7 +155,7 @@ class ModelJob:JobService(){
     override fun onStopJob(p:JobParameters):Boolean=with(LibraryModels){
         jobs.remove(p.jobId)?.stopped=true
         val t=all.firstOrNull{it.jobId()==p.jobId}?:return false
-        if(t.running(this@ModelJob))t.note(this@ModelJob,"En espera · Android reanudará")
+        if(t.running(this@ModelJob)){t.note(this@ModelJob,"En espera · Android reanudará");notice(t,"En espera · Android reanudará")}
         t.running(this@ModelJob)
     }
     private fun transfer(t:Transfer,p:JobParameters,active:()->Boolean)=with(LibraryModels){
@@ -131,27 +181,25 @@ class ModelJob:JobService(){
                 }
                 var count=start;var last=start;var at=SystemClock.elapsedRealtime()
                 t.note(c,"Descargando")
-                conn.inputStream.use{src->FileOutputStream(part,true).use{dst->
-                    val buf=ByteArray(131072)
-                    while(active()){
-                        val n=src.read(buf);if(n<0)break
-                        if(!active())return@with
-                        check(count+n<=t.size){"Archivo inesperado"}
-                        dst.write(buf,0,n);count+=n
+                conn.inputStream.use{src->
+                    TransferRules.append(part,src,t.size,active){written->
+                        count=written
                         val now=SystemClock.elapsedRealtime()
                         if(now-at>=2000){
                             val rate=(count-last)*1000/(now-at)
-                            if(rate>0)t.note(c,"%.1f MB/s · ~%d min".format(rate/1e6,1+(t.size-count)/rate/60))
+                            if(rate>0){
+                                val detail="%.1f MB/s · ~%d min".format(rate/1e6,1+(t.size-count)/rate/60)
+                                t.note(c,detail);notice(t,detail,count)
+                            }
                             at=now;last=count
                         }
                     }
-                    dst.fd.sync()
-                }}
+                }
             }finally{conn.disconnect()}
         }
         if(!active())return@with
         if(candidate.length()!=t.size)throw IOException()
-        t.note(c,"Verificando SHA-256")
+        t.note(c,"Verificando SHA-256");notice(t,"Verificando SHA-256",t.size)
         val hash=MessageDigest.getInstance("SHA-256")
         candidate.inputStream().use{src->
             val buf=ByteArray(1048576)

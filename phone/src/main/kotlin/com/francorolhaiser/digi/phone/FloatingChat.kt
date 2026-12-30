@@ -152,13 +152,37 @@ internal class FloatingChat(private val c:Context,private val wm:WindowManager){
             wrapper.requestFocus();last=SystemClock.elapsedRealtime();generation++}
         catch(e:Exception){input=null;response=null;send=null;scroll=null}
     }
-    private fun setResponse(s:String){response?.text=s;scroll?.post{scroll?.scrollTo(0,0)}}
+    private var writeId=0
+    private fun setResponse(s:String,progressive:Boolean=false){
+        val ticket=++writeId
+        scroll?.scrollTo(0,0)
+        if(!progressive||!DigiMemory.prefs(c).getBoolean("animation",true)||s.length<15){
+            response?.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
+            response?.text=s
+            return
+        }
+        val view=response?:return
+        val started=SystemClock.elapsedRealtime()
+        val duration=(s.length*12).coerceIn(240,1300)
+        view.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_NONE
+        val step=object:Runnable{
+            override fun run(){
+                if(ticket!=writeId||view!==response)return
+                var end=((SystemClock.elapsedRealtime()-started)*s.length/duration).toInt().coerceIn(1,s.length)
+                if(end<s.length&&s[end-1].isHighSurrogate())end++
+                if(end==s.length)view.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
+                view.text=s.take(end)
+                if(end<s.length)h.postDelayed(this,34)
+            }
+        }
+        step.run()
+    }
     private fun submit(){
         val message=input?.text?.toString()?.trim().orEmpty();if(message.isBlank()||pending)return
         if(!LocalBrain.chat(c,message){reply->h.post{
             pending=false;last=SystemClock.elapsedRealtime();send?.isEnabled=true
             if(reply.startsWith("No se pudo")&&draft.isBlank()){draft=message;input?.setText(message)}
-            if(open){refresh();setResponse(reply)}
+            if(open){refresh();setResponse(reply,true)}
         }}){
             setResponse(if(LocalBrain.hasModel(c))"Estoy ocupado. Intenta nuevamente." else "Necesito que instales mi modelo desde Mente.");return
         }

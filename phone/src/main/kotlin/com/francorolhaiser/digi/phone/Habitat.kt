@@ -40,6 +40,19 @@ internal class Portrait(private val context:Context){
         }
         return b
     }
+    private fun sit(frame:Int):Bitmap{
+        val b=Bitmap.createBitmap(88,82,Bitmap.Config.ARGB_8888)
+        val c=Canvas(b)
+        val p=Paint().apply{color=Color.WHITE;isAntiAlias=false;isFilterBitmap=false}
+        c.drawBitmap(sheet,Rect(frame*88,0,frame*88+88,74),Rect(0,0,88,74),p)
+        c.drawRect(22f,74f,36f,78f,p)
+        c.drawRect(40f,74f,50f,78f,p)
+        c.drawRect(22f,78f,38f,82f,p)
+        c.drawRect(42f,78f,56f,82f,p)
+        return b
+    }
+    private val sitting by lazy {listOf(sit(0),sit(1),sit(4))}
+    fun seatedFrame(frame:Int)=sitting[when(frame){1->1;4->2;else->0}]
     private val lying=rest(false,false)
     private val asleep=rest(true,false)
     private val breath=rest(true,true)
