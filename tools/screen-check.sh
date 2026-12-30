@@ -5,15 +5,21 @@ out="$PWD/build-manual/dist"
 sdk="${ANDROID_HOME:?}"
 export PATH="$sdk/platform-tools:$sdk/emulator:$sdk/cmdline-tools/latest/bin:$PATH"
 sdkmanager --list >"$RUNNER_TEMP/images.txt"
-for spec in "28;default" "28;google_apis" "29;default" "30;default" "34;default"; do
-  image="system-images;android-$spec;x86_64"
-  if grep -Fq "$image" "$RUNNER_TEMP/images.txt"; then break;fi
-done
-echo "Test image $image"
-df -h "$PWD"
-sdkmanager --install emulator "$image" >/dev/null
-# Free the native test weights and intermediates after all non-UI tests.
+# Free intermediate compiler products only once the distributable exists.
+test -s "$out/Digi-unsigned.apk"
 rm -rf -- build-qwen build-manual/{deps,classes,assets,dex,checks,packed.apk,base.apk}
+installed=false
+for spec in "28;default" "29;default" "30;default" "31;default" "34;default"; do
+  image="system-images;android-$spec;x86_64"
+  grep -Fq "$image" "$RUNNER_TEMP/images.txt" || continue
+  echo "Test image $image"
+  if sdkmanager --install emulator "$image" >"$RUNNER_TEMP/sdk-install.log" 2>&1 && test -s "$sdk/system-images/android-${spec%;*}/default/x86_64/system.img"; then
+    installed=true
+    break
+  fi
+  tr '\r' '\n' <"$RUNNER_TEMP/sdk-install.log" | tail -10
+done
+$installed || exit 1
 df -h "$PWD"
 export ANDROID_AVD_HOME="$RUNNER_TEMP/avds"
 mkdir -p "$ANDROID_AVD_HOME"
@@ -44,7 +50,13 @@ adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
 adb shell input keyevent 82
-adb install --no-streaming -t "$RUNNER_TEMP/test.apk"
+adb shell settings put system screen_off_timeout 1800000
+
+adb push "$RUNNER_TEMP/test.apk" /data/local/tmp/Digi.apk
+for i in 1 2; do
+  if adb shell pm install -t -r /data/local/tmp/Digi.apk | grep -q Success; then break;fi
+  sleep 12
+done
 pkg=com.francorolhaiser.digipomodoro.v06betapreview
 if [[ $(adb shell getprop ro.build.version.sdk | tr -d "\r") -ge 33 ]]; then adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS; fi
 adb shell appops set "$pkg" SYSTEM_ALERT_WINDOW allow
@@ -52,7 +64,7 @@ adb shell am start -W -n "$pkg/com.francorolhaiser.digi.phone.PhoneActivity"
 snap(){
  sleep 5
  adb exec-out screencap -p >"$out/$1.png"
- adb shell uiautomator dump /sdcard/view.xml >/dev/null
+ adb shell uiautomator dump /sdcard/view.xml >/dev/null || (sleep 3; adb shell uiautomator dump /sdcard/view.xml)
  adb exec-out cat /sdcard/view.xml >"$RUNNER_TEMP/view.xml"
  grep -q "$pkg" "$RUNNER_TEMP/view.xml"
  echo "Screen $1 OK"
@@ -84,6 +96,6 @@ tap 'Activar Digi'
 snap flotante
 tap 'Activa para conversar' 2 || adb shell 'input tap 416 795; input tap 416 795'
 sleep 1; adb exec-out screencap -p >"$out/vineta.png"
-adb shell uiautomator dump /sdcard/view.xml >/dev/null
+adb shell uiautomator dump /sdcard/view.xml >/dev/null || (sleep 3; adb shell uiautomator dump /sdcard/view.xml)
 adb exec-out cat /sdcard/view.xml >"$RUNNER_TEMP/view.xml"
 grep -q 'Micrófono' "$RUNNER_TEMP/view.xml"
