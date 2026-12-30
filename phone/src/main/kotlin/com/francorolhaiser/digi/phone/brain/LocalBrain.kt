@@ -61,16 +61,31 @@ internal object LocalBrain {
         runCatching{sessionNow?.cancelProcess()}
         status="Cancelando…"
     }
+    private val timer=java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
     private fun send(runtime:Engine,cfg:ConversationConfig,prompt:String,token:Long):Pair<String,Int>{
         return runtime.createConversation(cfg).use{session->
             sessionNow=session
+            val expired=java.util.concurrent.atomic.AtomicBoolean(false)
+            val alarm=timer.schedule({
+                synchronized(expired){
+                    if(sessionNow===session){
+                        expired.set(true)
+                        runCatching{session.cancelProcess()}
+                    }
+                }
+                Unit
+            },90L,java.util.concurrent.TimeUnit.SECONDS)
             try{
                 check(active(token)){"Cancelado"}
                 val answer=session.sendMessage(prompt).contents.contents.filterIsInstance<Content.Text>().joinToString(""){it.text}.trim()
                 check(active(token)&&answer.isNotBlank()){"Respuesta vacía o cancelada"}
                 val count=runCatching{session.javaClass.getMethod("getTokenCount").invoke(session) as Int}.getOrDefault(0)
                 answer.take(4000) to count
-            }finally{sessionNow=null}
+            }finally{
+                alarm.cancel(false)
+                synchronized(expired){sessionNow=null}
+                if(expired.get())throw java.util.concurrent.TimeoutException("El modelo superó 90 s. Intenta otra vez.")
+            }
         }
     }
     fun loaded(c:Context)=loadedPath.isNotEmpty()&&loadedPath==model(c).absolutePath
@@ -101,20 +116,11 @@ internal object LocalBrain {
         s.number("social_wait",0,true)
         s.putLong("nap_until",0L)
     }
-    private fun settleMemory(ctx:Context,s:BrainStore,token:Long,generate:Boolean){
-        val exchanges=s.lines()
-        val chat=ContextWindow.clip(Dialogue.clean(exchanges.joinToString("\n")),2600,true)
-        val notes=s.notes().takeLast(4).joinToString("\n"){it.optString("text")}
-        val pending=s.rows("memory_pending",12).joinToString("\n"){it.optString("text")}
-        val evidence=ContextWindow.clip(chat,1600,true)+"\n"+ContextWindow.clip(notes,720,true)+"\n"+ContextWindow.clip(pending,520,true)+"\n"+ContextWindow.clip(memory(s),160,true)
-        val generated=if(generate&&hasModel(ctx)&&active(token)&&evidence.isNotBlank()){
-            runCatching{infer(ctx,"Resume en primera persona como mascota: qué ocurrió, qué aprendiste sobre tu compañero y qué quedó pendiente. Distingue tú de tu compañero. Conserva nombres y preferencias. Omite saludos y órdenes. No inventes hechos.\n"+evidence,token,180,mode=Mode.REST)}.getOrNull()?.takeUnless{Dialogue.reject("resumen",it)}
-        }else null
+    private fun settleMemory(s:BrainStore,token:Long){
+        val summary=s.extract()
         check(active(token)){"Descanso cancelado"}
-        val summary=generated?:ContextWindow.clip(evidence.trim(),840)
         s.consolidateMemory(summary)
-        s.put("last_sleep",summary.take(850));s.flag("sleep_generated",generated!=null,true)
-        if(summary.isNotBlank())s.diary(if(generated==null)"Extracto de descanso" else "Resumen de descanso",summary)
+        if(summary.isNotBlank())s.diary("Extracto de descanso",summary)
         s.compact();s.put("sleep_day",today());s.put("invite","")
         unload()
     }
@@ -406,32 +412,22 @@ internal object LocalBrain {
         val start=SystemClock.elapsedRealtime();val up=SystemClock.uptimeMillis()
         var count=0
         return try{send(engine,cfg,req.input,token).also{count=it.second}}
-            finally{Metrics.record(ctx,if(Lab.running.get())"lab" else "chat",start,up,count)}
+            finally{if(!Lab.running.get())Metrics.record(ctx,"chat",start,up,count)}
     }
     fun lab(ctx:Context,notify:()->Unit,done:(String?)->Unit):Boolean{
-        if(Lab.mode!="actions"&&!hasModel(ctx))return false
+        if(!hasModel(ctx))return false
         return submit({token->
             instinct="Laboratorio";phase="Evaluar";status="Evaluación local"
             try{
-                if(Lab.mode!="classic"){
-                    Trials.run(ctx,Lab.mode,{active(token)},notify,{conversation(ctx,token,it)},
-                        {compactChat(ctx,it,token)},{settleMemory(ctx,it,token,true)},{unload()})
-                }else{
-                runtime(ctx,model(ctx))
-                Lab.evaluate(ctx,modelSize(ctx),store(ctx).flag("gpu"),{active(token)},notify){conversation(ctx,token,it)}
-                }
+                Trials.run(ctx,{active(token)},notify,{conversation(ctx,token,it)},
+                    {compactChat(it,token)},{settleMemory(it,token)},{unload()})
             }finally{unload();instinct="En espera";phase="";status="Evaluación finalizada"}
         },done)
     }
-    private fun compactChat(ctx:Context,s:BrainStore,token:Long){
-        val lines=Dialogue.clean(s.lines().joinToString("\n"))
-        if(lines.isBlank())return
-        status="Organizando recuerdos"
-        val evidence=ContextWindow.clip(s.carry(),420)+"\n"+ContextWindow.clip(lines,3000,true)
-        val memo=runCatching{infer(ctx,"Resume solo hechos, preferencias y asuntos pendientes. Omite saludos y repeticiones.\n"+evidence,token,140,mode=Mode.REST)}
-            .getOrNull()?.takeUnless{Dialogue.reject("resumen",it)}?:ContextWindow.clip(lines,750,true)
+    private fun compactChat(s:BrainStore,token:Long){
         check(active(token))
-        s.shorten(memo)
+        status="Organizando recuerdos"
+        s.shorten(s.extract())
     }
     fun chat(c:Context,text:String,done:(String)->Unit):Boolean{
         val ctx=c.applicationContext;val s=store(ctx);val message=text.trim().take(500)
@@ -439,7 +435,7 @@ internal object LocalBrain {
         var reply=""
         return submit({token ->
             instinct="SOCIABILIDAD";phase="Conversar"
-            if(hasModel(ctx)&&(s.loadPercent()>=95||s.working().size>=60))compactChat(ctx,s,token)
+            if(hasModel(ctx)&&(s.loadPercent()>=95||s.working().size>=60))compactChat(s,token)
             val greeting=s.text("invite").takeIf{it in Needs.greetings}
             val name=DigiMemory.identity(ctx).name
             val user=s.text("user_name")
@@ -450,7 +446,7 @@ internal object LocalBrain {
                 infer(ctx,it,token,24,mode=Mode.AGENT)
             },{
                 phase="Consolidar";instinct="CONSERVACION"
-                settleMemory(ctx,s,token,true)
+                settleMemory(s,token)
                 s.flag("manual_sleep",true,true);slept=true
             })
             if(handled!=null){
@@ -474,19 +470,19 @@ internal object LocalBrain {
                 reply=if(user.isBlank())"Puedes decirme cómo llamarte en Sistema → Identidad." else "Te llamas $user."
             }else{
                 fun request()=ConversationPlan.simple(name,user,message,s.turns(),
-                    listOfNotNull(hub.feel(),greeting?.let{"Invitación reciente: "+it},s.carry(),s.recall(message)).filter{it.isNotBlank()}.distinct().joinToString("\n"))
+                    listOfNotNull(s.recall(message),hub.feel(),greeting?.let{"Invitación reciente: "+it}).filter{it.isNotBlank()}.distinct().joinToString("\n"))
                 var req=request()
                 status="Pensando"
                 val result=try{conversation(ctx,token,req)}catch(e:Exception){
                     if(!active(token)||!Regex("context|token|length|sequence|too long",RegexOption.IGNORE_CASE).containsMatchIn(e.message.orEmpty()))throw e
                     unload()
-                    if(s.working().isNotEmpty())compactChat(ctx,s,token)
-                    req=ConversationPlan.simple(name,user,message,emptyList(),ContextWindow.clip(s.carry(),290))
+                    if(s.working().isNotEmpty())compactChat(s,token)
+                    req=ConversationPlan.simple(name,user,message,emptyList(),s.recall(message))
                     conversation(ctx,token,req)
                 }
                 reply=result.first;count=result.second
                 if(Dialogue.reject(message,reply)){
-                    val retry=ConversationPlan.simple(name,user,message,emptyList())
+                    val retry=ConversationPlan.simple(name,user,message,emptyList(),s.recall(message))
                     reply=conversation(ctx,token,retry.copy(system=retry.system+" Contesta sin saludar. Propón un tema si te lo piden.")).first
                     count=0
                     if(Dialogue.reject(message,reply))reply=Dialogue.fallback(message)
@@ -506,7 +502,7 @@ internal object LocalBrain {
             s.observeUser(message)
             if(greeting!=null)s.chat(name,greeting)
             s.chat("Tú",message);s.chat(name,reply);contact(s);s.meter(count)
-            if(s.loadPercent()>=95||s.working().size>=60)compactChat(ctx,s,token)
+            if(s.loadPercent()>=95||s.working().size>=60)compactChat(s,token)
             status="Modelo disponible"
             if(s.text("invite").isNotBlank()){s.put("invite","");s.number("social_completed",s.number("social_completed")+1,true);s.diary("Actividad compartida","Conversación iniciada por el usuario tras una invitación.")}
             s.number("social_wait",0,true)
@@ -575,7 +571,7 @@ internal object LocalBrain {
                 }
                 Instinct.CONSERVACION -> {
                     phase="Consolidar"
-                    settleMemory(ctx,s,token,!training&&screen&&!low)
+                    settleMemory(s,token)
                     if(!s.flag("manual_sleep"))s.putLong("nap_until",System.currentTimeMillis()+10*Needs.MINUTE)
                     s.diary("Conservación","Memoria consolidada. Contexto activo vacío y modelo liberado.")
                     if(active(token))AndroidLearning.sleep(ctx,s,{active(token)}){phase="Entrenar";status=it}
@@ -596,7 +592,7 @@ internal object LocalBrain {
         return submit({token->
             instinct=Instinct.CONSERVACION.name;phase="Consolidar"
             s.flag("manual_sleep",true,true)
-            settleMemory(ctx,s,token,!AndroidLearning.due(ctx,s))
+            settleMemory(s,token)
             s.diary("Conservación","Descanso manual. Contexto activo vacío y objetivo guardado.")
                     if(active(token))AndroidLearning.sleep(ctx,s,{active(token)}){phase="Entrenar";status=it}
                     phase="Dormir";status="Dormido"

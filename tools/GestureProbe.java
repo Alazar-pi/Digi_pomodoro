@@ -92,13 +92,6 @@ public final class GestureProbe extends Instrumentation {
             verify("Hazte más pequeño y ve a dormir","Descanso iniciado");
             if(!memory.getBoolean("manual_sleep",false)||!memory.getString("active_chat","").equals("[]"))throw new Exception("sleep");
             verify("Despierta","despierto");
-            String saved=memory.getString("chat","");
-            target.startForegroundService(new Intent().setClassName(target,base+"brain.LabService").putExtra("mode","actions"));
-            File report=new File(target.getFilesDir(),"digi-lab.json");
-            for(int i=0;i<40;i++){SystemClock.sleep(500);if(report.exists()&&new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(report.toPath()))).optString("status").equals("complete"))break;}
-            org.json.JSONArray rows=new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(report.toPath()))).getJSONArray("turns");
-            if(rows.length()!=11||!saved.equals(memory.getString("chat","")))throw new Exception("lab isolation");
-            for(int i=0;i<rows.length();i++)if(!rows.getJSONObject(i).getBoolean("passed"))throw new Exception(rows.getJSONObject(i).toString());
             result.putString("stream","Digi Android agent verification OK");
             finish(Activity.RESULT_OK,result);
         }catch(Throwable t){

@@ -79,7 +79,10 @@ internal object Dialogue {
 
 internal object MindChecks{
     @JvmStatic fun main(args:Array<String>){
-        LabPlan.verify()
+        check(Evidence.accepts("Mi mascota se llama Coco."))
+        check(!Evidence.accepts("¿Cómo se llama mi hermano?"))
+        check(Evidence.rank("¿Mi hermano?",listOf("Mi mascota se llama Coco.")).isEmpty())
+        check(Evidence.fit(listOf("demasiado largo","sí"),3)=="sí")
         check(Guide.children("").size==5)
         check(Guide.manual().keys.none{it.contains("identity")})
         check(Guide.parse("agranda tu widget")==Action("size","+"))

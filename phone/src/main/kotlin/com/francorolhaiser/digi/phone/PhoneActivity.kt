@@ -536,19 +536,16 @@ class PhoneActivity:Activity(){
         Lab.restore(this)
         val box=section(root)
         box.addText("Laboratorio cognitivo",18f,ink,true)
-        box.addText("Conversación · 57 consultas A/B/C\nContinuidad · 30 turnos, sueño y 3 controles\nAcciones · 11 pruebas sin tocar tus datos",14f,ink)
-        box.addText("Las pruebas usan datos ficticios. Cada ejecución reemplaza el informe anterior. Exporta antes de cambiar de prueba.",13f,secondary)
+        box.addText("Memoria y descanso · 0.7.6",15f,ink,true)
+        box.addText("Compara las respuestas sin recuerdos, al despertar y con historial. Incluye una segunda historia al azar. Usa datos ficticios y reemplaza el informe anterior.",13f,secondary)
         val info=box.addText("",14f,accent)
         val bar=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=Lab.total}
         box.addView(bar,LinearLayout.LayoutParams(-1,dp(12)))
-        val action=box.addButton("Elegir evaluación",true){
+        val action=box.addButton("Iniciar prueba",true){
             if(Lab.running.get())LocalBrain.cancel()
-            else AlertDialog.Builder(this).setTitle("Pruebas locales")
-                .setItems(arrayOf("Conversación A/B/C","Continuidad y descanso","Acciones simuladas")){_,i->
-                    if(i!=2&&!LocalBrain.hasModel(this))noticeResult("Instala el modelo de chat")
-                    else runCatching{startForegroundService(Intent(this,LabService::class.java).putExtra("mode",listOf("classic","sleep","actions")[i]))}
-                        .onFailure{noticeResult(it.message?:"No se pudo iniciar")}
-                }.setNegativeButton("Cancelar",null).show()
+            else if(!LocalBrain.hasModel(this))noticeResult("Instala el modelo de chat")
+            else runCatching{startForegroundService(Intent(this,LabService::class.java))}
+                .onFailure{noticeResult(it.message?:"No se pudo iniciar")}
         }
         val export=box.addButton("Exportar resultados"){
             startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{
@@ -561,9 +558,9 @@ class PhoneActivity:Activity(){
             val stop=running&&Lab.cancel
             info.text=(if(stop)"Cancelando al terminar la respuesta" else Lab.label.ifBlank{if(ready)"Listo para iniciar" else "Instala el modelo de chat"})+"\n${Lab.count} / ${Lab.total}"
             bar.max=Lab.total;bar.progress=Lab.count
-            action.text=if(running)"Cancelar evaluación" else "Elegir evaluación"
+            action.text=if(running)"Cancelar evaluación" else "Iniciar prueba"
             action.isEnabled=if(running)!stop else !LocalBrain.isBusy()
-            export.isEnabled=!running&&Lab.file(this).exists()
+            export.isEnabled=!running&&Lab.count>0&&Lab.file(this).exists()
             for(item in listOf(action,export))item.alpha=if(item.isEnabled)1f else .45f
         }
         fold(box,Lab.running.get())

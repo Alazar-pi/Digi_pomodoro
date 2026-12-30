@@ -74,7 +74,7 @@ internal class BrainStore(context:Context,scope:String=StorageContract.COGNITION
     fun carry()=notes().lastOrNull()?.optString("text").orEmpty()
     /** Retain the original evidence, not an invented summary. Only explicit personal information is selected. */
     @Synchronized fun observeUser(message:String){
-        if(Regex("(?i)^(recuerda|recordá|acuérdate|me gusta|no me gusta|prefiero|mi cumpleaños|vivo en|estudio|soy)\\b").containsMatchIn(message.trim())){
+        if(Evidence.accepts(message)){
             val stats=JSONObject(text("reinforcement","{}"))
             val now=System.currentTimeMillis()
             val day=java.text.SimpleDateFormat("yyyyMMdd",java.util.Locale.US).format(java.util.Date(now))
@@ -92,18 +92,20 @@ internal class BrainStore(context:Context,scope:String=StorageContract.COGNITION
         val previous=rows("autobiography",256)
         val candidates=rows("memory_pending",128)+rows("diary",64).filter{it.optString("kind")=="Habilidad desbloqueada"||it.optString("kind")=="Actividad compartida"}
         val reviewed=if(summary.isBlank())emptyList()else listOf(JSONObject().put("time",now).put("kind","Resumen de descanso").put("text",summary.take(850)))
-        val merged=(previous+candidates+notes()+reviewed).distinctBy{it.optString("kind")+":"+it.optString("text")}.takeLast(256)
+        val merged=(previous+reviewed+candidates).asReversed().distinctBy{it.optString("kind")+":"+it.optString("text")}.take(256).asReversed()
         val a=JSONArray();merged.forEach{a.put(it)}
         // Atomic transition: if the commit fails, the pending queue remains intact.
         check(p.edit().putString("autobiography",a.toString()).putString("memory_pending","[]")
-            .putString("active_chat","[]").putString("chat_notes","[]")
+            .putString("last_sleep",summary).putBoolean("sleep_generated",false).putString("active_chat","[]").putString("chat_notes","[]")
             .putInt("chat_tokens",0).putBoolean("chat_estimated",false).putLong("rested_at",now).putInt("wake_turns",0).commit()){"No se pudo confirmar la consolidación"}
     }
-    fun recall(message:String):String{
-        val query=message.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter{it.length>=4}.toSet()
-        return (rows("autobiography",256)+rows("memory_pending",128)+notes()).distinctBy{it.optString("text")}
-            .map{row->row to query.count{it in row.optString("text").lowercase()}}
-            .filter{it.second>0}.sortedByDescending{it.second}.take(5).joinToString("\n"){it.first.optString("text")}.take(1400)
+    fun facts()=(rows("autobiography",256)+rows("memory_pending",128))
+        .filter{it.optString("kind")=="Usuario"}.map{it.optString("text")}.filter{Evidence.accepts(it)}
+    fun recall(message:String)=Evidence.fit(Evidence.rank(message,facts()).map{"Usuario: "+it},530)
+    fun extract():String{
+        val pending=rows("memory_pending",128).map{it.optString("text")}
+        val messages=working().filter{it.optString("role")=="Tú"}.map{it.optString("text")}.filter{Evidence.accepts(it)}
+        return Evidence.fit((pending+messages).distinct().map{"Usuario: "+it},840)
     }
     fun recipes():List<Recipe> = rows("recipes",20).mapNotNull{j->
         val a=j.optJSONArray("steps")?:return@mapNotNull null
