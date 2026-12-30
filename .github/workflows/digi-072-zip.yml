@@ -1,0 +1,29 @@
+name: Digi 0.7.2 ZIP
+on:
+  push:
+    branches: [feature/digi-continuidad]
+    paths: ['.github/workflows/digi-072-zip.yml']
+permissions:
+  contents: write
+jobs:
+  zip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verificar el APK publicado
+        run: |
+          gh release download v0.7.2 -p Digi.apk
+          echo '7fc77a4ea750c0ba1b07dea0af535a8058e3ea54afc1cbfcc0ba2415f0f61584  Digi.apk' | sha256sum -c -
+      - name: Comprimir y añadir ZIP sin reemplazar el APK
+        run: |
+          zip -9 Digi_0.7.2.zip Digi.apk
+          gh release upload v0.7.2 Digi_0.7.2.zip
+      - name: Descargar de nuevo y comprobar el contenido
+        run: |
+          gh release download v0.7.2 -p Digi_0.7.2.zip -D check
+          unzip -t check/Digi_0.7.2.zip
+          unzip -p check/Digi_0.7.2.zip Digi.apk | cmp - Digi.apk
+          wc -c check/Digi_0.7.2.zip
