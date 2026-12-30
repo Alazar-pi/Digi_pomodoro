@@ -10,22 +10,22 @@ sdkmanager --install emulator "$image" >/dev/null
 # Free the native test weights and intermediates after all non-UI tests.
 rm -f "$PWD/build-qwen/model.safetensors"
 df -h "$PWD"
-echo no | avdmanager create avd -n digi_check -k "$image" -d pixel_4 --force >/dev/null
-sed -i "s/^disk.dataPartition.size.*/disk.dataPartition.size=2048M/" "$HOME/.android/avd/digi_check.avd/config.ini" || true
+export ANDROID_AVD_HOME="$RUNNER_TEMP/avds"
+mkdir -p "$ANDROID_AVD_HOME"
+avd="$ANDROID_AVD_HOME/digi_check.avd"
+echo no | avdmanager create avd -n digi_check -p "$avd" -k "$image" -d pixel_4 --force
+test -f "$avd/config.ini"
+printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-34\n' "$avd" >"$ANDROID_AVD_HOME/digi_check.ini"
+sed -i 's/^disk.dataPartition.size.*/disk.dataPartition.size=2048M/;s/^hw.lcd.width.*/hw.lcd.width=720/;s/^hw.lcd.height.*/hw.lcd.height=1440/;s/^hw.lcd.density.*/hw.lcd.density=320/' "$avd/config.ini"
+emulator -list-avds
 keytool -genkeypair -keystore "$RUNNER_TEMP/check.p12" -alias check -storepass android -keypass android -keyalg RSA -dname CN=Temporary -validity 3
 "$sdk/build-tools/35.0.0/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android --out "$RUNNER_TEMP/test.apk" "$out/Digi-unsigned.apk"
-# Use the KVM group only for this emulator on a hosted disposable runner.
-launch=()
 acceleration=auto
-ls -l /dev/kvm || true
-if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && -c /dev/kvm && ! -w /dev/kvm ]] && getent group kvm >/dev/null && sudo -n -u "$(id -un)" -g kvm test -w /dev/kvm; then
- launch=(sudo -n -u "$(id -un)" -g kvm env "ANDROID_HOME=$sdk" "HOME=$HOME")
-fi
-if [[ ! -w /dev/kvm && ${#launch[@]} == 0 ]]; then acceleration=off;fi
-"${launch[@]}" "$sdk/emulator/emulator" -avd digi_check -accel "$acceleration" -partition-size 2048 -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -no-boot-anim -memory 2304 -cores 2 >"$RUNNER_TEMP/emulator.log" 2>&1 &
+if [[ ! -w /dev/kvm ]]; then acceleration=off;fi
+"$sdk/emulator/emulator" -avd digi_check -accel "$acceleration" -partition-size 2048 -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -no-boot-anim -memory 2304 -cores 2 >"$RUNNER_TEMP/emulator.log" 2>&1 &
 pid=$!
 trap 'tail -35 "$RUNNER_TEMP/emulator.log"; timeout 4 adb logcat -d -b crash | tail -45; kill "$pid" || true' EXIT
-for i in $(seq 1 105); do
+for i in $(seq 1 125); do
  kill -0 "$pid" || exit 2
  if [[ "$(timeout 6 adb shell getprop sys.boot_completed 2>/dev/null|tr -d '\r')" == 1 ]]; then break;fi
  sleep 2
