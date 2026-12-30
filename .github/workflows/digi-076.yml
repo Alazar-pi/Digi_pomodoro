@@ -87,7 +87,7 @@ jobs:
                   check(rows.getJSONObject(7).has("error"))
                   check(!doc.getString("summaryText").contains("Pluto"))
                   for(i in 0..4){
-                      val fact=Trials.prompts[i]
+                      val fact=Trials.prompts[listOf(1,2,3,4,0)[i]]
                       check(doc.getJSONArray("registered").toString().contains(fact))
                       check(doc.getJSONArray("afterSleep").toString().contains(fact))
                       check(rows.getJSONObject(30+i).getString("memory")=="")
