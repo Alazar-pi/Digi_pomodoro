@@ -203,7 +203,8 @@ class FloatingDigiService:Service(){
                     if(n!=size){chat.close();size=n}
                     signals=prefs().getBoolean("signals",true)
                     marker=LocalBrain.presence(this@FloatingDigiService)
-                    pet?.contentDescription=DigiMemory.identity(this@FloatingDigiService).name+", "+marker.title+". Activa para conversar."
+                    val title=DigiMemory.identity(this@FloatingDigiService).name+", "+marker.title+". Activa para conversar."
+                    if(pet?.contentDescription!=title)pet?.contentDescription=title
                 }
                 show()
                 chat.expire()

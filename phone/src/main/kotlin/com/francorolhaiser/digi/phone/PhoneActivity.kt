@@ -253,7 +253,7 @@ class PhoneActivity:Activity(){
         AlertDialog.Builder(this).setTitle("Tiempo de uso de hoy").setMessage(rows).setPositiveButton("Cerrar",null).show()
     }
     private fun chat(){
-        currentChat=root.addText("",13f,accent)
+        currentChat=pageBox.addText("",13f,accent)
         if(!LocalBrain.hasModel(this))root.addButton("Configurar modelo en Mente"){expanded.add("Cerebro local");go(2)}
         chatLog=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         root.addView(chatLog);lastChatSnapshot=""
@@ -500,6 +500,7 @@ class PhoneActivity:Activity(){
         brainSkills.text=s.recipes().joinToString("\n\n"){it.challenge+" · "+it.steps.joinToString(" → ")+" · "+RecipeLab.verify(it).let{v->"${v.passed}/${v.total} pruebas"}}.ifBlank{"Explora para desbloquear procedimientos comprobados."}
         brainDiary.text=s.rows("diary",20).asReversed().joinToString("\n\n"){it.optString("kind")+" · "+it.optString("text")}.ifBlank{"Aún no hay experiencias registradas."}
     }
+    private fun idName()=DigiMemory.identity(this).name
     private fun diagnostic(){
         val overview=section(root)
         overview.background=surface(0xff192e2c.toInt(),20,0xff37534b.toInt())
@@ -566,8 +567,8 @@ class PhoneActivity:Activity(){
                     busy->LocalBrain.phase.ifBlank{state.title}
                     asleep->"En descanso"
                     invite.isNotBlank()&&has->"Tengo una propuesta"
-                    floating->"Digi en pantalla"
-                    else->"Panel de Digi"
+                    floating->idName()+" en pantalla"
+                    else->"Panel de "+idName()
                 }
                 val body=if(floating)bodyLabel(FloatingDigiService.bodyState) else if(active)"Solo segundo plano" else "Oculto"
                 activityLine.text="Cuerpo   ·   "+body+"\nIniciativa   ·   "+(if(!brain.flag("enabled"))"Desactivada" else if(!active)"Servicio detenido" else if(asleep)"En pausa" else "Activa")+

@@ -1,0 +1,62 @@
+#!/bin/bash
+# Optional isolated Android emulator. Uses only an ephemeral test key and empty data.
+set -eu
+out="$PWD/build-manual/dist"
+sdk="${ANDROID_HOME:?}"
+export PATH="$sdk/platform-tools:$sdk/emulator:$sdk/cmdline-tools/latest/bin:$PATH"
+image='system-images;android-34;google_apis;x86_64'
+sdkmanager --install emulator "$image" >/dev/null
+echo no | avdmanager create avd -n digi_check -k "$image" -d pixel_4 --force >/dev/null
+keytool -genkeypair -keystore "$RUNNER_TEMP/check.p12" -alias check -storepass android -keypass android -keyalg RSA -dname CN=Temporary -validity 3
+"$sdk/build-tools/35.0.0/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android --out "$RUNNER_TEMP/test.apk" "$out/Digi-unsigned.apk"
+acceleration=auto
+if [[ ! -w /dev/kvm ]]; then acceleration=off;fi
+emulator -accel "$acceleration" -avd digi_check -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -no-boot-anim -memory 2304 -cores 2 >"$RUNNER_TEMP/emulator.log" 2>&1 &
+pid=$!
+trap 'adb logcat -d -b crash | tail -45; kill "$pid" || true; tail -12 "$RUNNER_TEMP/emulator.log"' EXIT
+for i in $(seq 1 105); do
+ kill -0 "$pid" || exit 2
+ if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null|tr -d '\r')" == 1 ]]; then break;fi
+ sleep 2
+done
+adb shell wm size 720x1440
+adb shell wm density 320
+adb shell input keyevent 82
+adb install -t "$RUNNER_TEMP/test.apk"
+pkg=com.francorolhaiser.digipomodoro.v06betapreview
+adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
+adb shell appops set "$pkg" SYSTEM_ALERT_WINDOW allow
+adb shell am start -W -n "$pkg/com.francorolhaiser.digi.phone.PhoneActivity"
+snap(){
+ sleep 2
+ adb shell uiautomator dump /sdcard/view.xml >/dev/null
+ adb exec-out cat /sdcard/view.xml >"$RUNNER_TEMP/view.xml"
+ adb exec-out screencap -p >"$out/$1.png"
+ grep -q "$pkg" "$RUNNER_TEMP/view.xml"
+ echo "Screen $1 OK"
+}
+tap(){
+ python3 - "$RUNNER_TEMP/view.xml" "$1" "${2:-1}" <<'PY'
+import sys,re,subprocess,xml.etree.ElementTree as ET
+for n in ET.parse(sys.argv[1]).iter('node'):
+ if n.get('text','').endswith(sys.argv[2]) or sys.argv[2] in n.get('content-desc',''):
+  a,b,c,d=map(int,re.findall(r'\d+',n.get('bounds')))
+  subprocess.run(['adb','shell','; '.join(['input tap %d %d'%((a+c)//2,(b+d)//2)]*int(sys.argv[3]))],check=True)
+  break
+else: raise SystemExit("Missing "+sys.argv[2])
+PY
+}
+snap inicio
+tap Chat
+snap chat
+tap Mente
+snap mente
+tap Ajustes
+snap ajustes
+tap 'Activar Digi'
+snap flotante
+tap 'Activa para conversar' 2 || adb shell 'input tap 554 1060; input tap 554 1060'
+sleep 1; adb exec-out screencap -p >"$out/vineta.png"
+adb shell uiautomator dump /sdcard/view.xml >/dev/null
+adb exec-out cat /sdcard/view.xml >"$RUNNER_TEMP/view.xml"
+grep -q 'Micrófono' "$RUNNER_TEMP/view.xml"

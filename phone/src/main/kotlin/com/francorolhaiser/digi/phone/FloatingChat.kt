@@ -52,7 +52,8 @@ internal class FloatingChat(private val c:Context,private val wm:WindowManager){
         val invite=memory.text("invite")
         val busy=LocalBrain.isBusy()
         val state=LocalBrain.presence(c)
-        heading?.text=DigiMemory.identity(c).name+"  ·  "+state.title
+        val title=DigiMemory.identity(c).name+"  ·  "+state.title
+        if(heading?.text!=title)heading?.text=title
         val row=memory.rows("chat",1).lastOrNull()
         val updated=listOf(invite,row?.toString(),busy,pending,state).joinToString()
         inviteRow?.visibility=if(invite.isBlank()||busy)View.GONE else View.VISIBLE
