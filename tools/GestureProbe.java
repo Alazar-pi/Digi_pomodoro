@@ -9,6 +9,24 @@ import java.io.*;
 
 /** Only for the disposable emulator. Send each burst in one process so adb startup is outside the gesture. */
 public final class GestureProbe extends Instrumentation {
+    private String chat(String message)throws Exception{
+        ClassLoader loader=target.getClassLoader();
+        Class<?> brain=loader.loadClass("com.francorolhaiser.digi.phone.brain.LocalBrain");
+        Class<?> fn=loader.loadClass("kotlin.jvm.functions.Function1");
+        java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(1);
+        String[] answer={""};
+        Object callback=java.lang.reflect.Proxy.newProxyInstance(loader,new Class<?>[]{fn},(obj,method,args)->{
+            if(method.getName().equals("invoke")){answer[0]=String.valueOf(args[0]);done.countDown();}
+            return null;
+        });
+        if(!Boolean.TRUE.equals(brain.getMethod("chat",Context.class,String.class,fn).invoke(brain.getField("INSTANCE").get(null),target,message,callback)))throw new Exception("Busy");
+        if(!done.await(30,java.util.concurrent.TimeUnit.SECONDS))throw new Exception("Timeout");
+        return answer[0];
+    }
+    private void verify(String question,String expected)throws Exception{
+        String got=chat(question);
+        if(!got.contains(expected))throw new Exception(question+" => "+got);
+    }
     private long down;
     private UiAutomation ui;
     private Context target;
@@ -60,7 +78,28 @@ public final class GestureProbe extends Instrumentation {
             SystemClock.sleep(160);shot("shaken");
             point(2,300,810);point(1,300,810);
             SystemClock.sleep(3500);shot("refuge");
-            result.putString("stream","Digi gesture playback finished");
+            verify("Agranda tu widget","72 dp");
+            SystemClock.sleep(1300);shot("larger");
+            if(target.getSharedPreferences("phone_v04",0).getInt("pet_size",0)!=72)throw new Exception("size");
+            verify("Deshaz lo último","Deshecho");
+            verify("Crea carpeta ideas","Guardado");
+            verify("Guarda nota ideas/radio: antena","Guardado");
+            verify("Borra nota ideas/radio","Elimin");
+            verify("Deshaz lo último","Deshecho");
+            verify("Lee nota ideas/radio","antena");
+            verify("Lee archivo ../identity","detenido");
+            verify("No me molestes durante dos horas","120 min");
+            verify("Hazte más pequeño y ve a dormir","Descanso iniciado");
+            if(!memory.getBoolean("manual_sleep",false)||!memory.getString("active_chat","").equals("[]"))throw new Exception("sleep");
+            verify("Despierta","despierto");
+            String saved=memory.getString("chat","");
+            target.startForegroundService(new Intent().setClassName(target,base+"brain.LabService").putExtra("mode","actions"));
+            File report=new File(target.getFilesDir(),"digi-lab.json");
+            for(int i=0;i<40;i++){SystemClock.sleep(500);if(report.exists()&&new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(report.toPath()))).optString("status").equals("complete"))break;}
+            org.json.JSONArray rows=new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(report.toPath()))).getJSONArray("turns");
+            if(rows.length()!=11||!saved.equals(memory.getString("chat","")))throw new Exception("lab isolation");
+            for(int i=0;i<rows.length();i++)if(!rows.getJSONObject(i).getBoolean("passed"))throw new Exception(rows.getJSONObject(i).toString());
+            result.putString("stream","Digi Android agent verification OK");
             finish(Activity.RESULT_OK,result);
         }catch(Throwable t){
             result.putString("stream",android.util.Log.getStackTraceString(t));

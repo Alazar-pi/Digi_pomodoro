@@ -6,6 +6,7 @@ internal data class Action(val id:String,val arg:String="",val value:String="")
 internal object Guide {
     val routes=linkedMapOf(
         "size" to "cuerpo/apariencia/tamaño",
+        "animation" to "cuerpo/apariencia/animación",
         "signals" to "cuerpo/apariencia/señales",
         "sprites" to "cuerpo/apariencia/sprites",
         "move" to "cuerpo/movimiento/posición",
@@ -25,6 +26,8 @@ internal object Guide {
         "quiet" to "instintos/social/silencio",
         "sleep" to "instintos/descanso/dormir",
         "wake" to "instintos/descanso/despertar",
+        "remember" to "documentos/escribir/anotar",
+        "dimensions" to "cuerpo/apariencia/dimensiones",
         "list" to "documentos/consultar/listar",
         "find" to "documentos/consultar/buscar",
         "read" to "documentos/consultar/leer",
@@ -34,11 +37,12 @@ internal object Guide {
         "write" to "documentos/escribir/guardar",
         "append" to "documentos/escribir/añadir"
     )
-    val readOnly=setOf("body","state","device","storage","model","memory","diary","skills","tools","help","sprites")
+    val readOnly=setOf("dimensions","body","state","device","storage","model","memory","diary","skills","tools","help","sprites")
     private val roots=mapOf("cuerpo" to "apariencia y movimiento","mente" to "modelo, recuerdos y habilidades",
         "interfaz" to "entorno, sonido, vibración y deshacer","instintos" to "estado, sueño y silencio","documentos" to "mis notas")
     fun children(node:String)=routes.values.filter{it.startsWith(node)}.map{it.removePrefix(node).substringBefore("/")}.distinct()
     fun page(node:String)=children(node).joinToString("\n"){it+(roots[it]?.let{d->" · "+d}?:"")}
+    val pages by lazy { manual() }
     fun manual()=listOf("",*routes.values.flatMap{r->r.indices.filter{r[it]=='/'}.map{r.substring(0,it+1)}}.distinct().toTypedArray())
         .associate{it+"GUIA.md" to page(it)}+routes.entries.associate{(id,path)->"$path/GUIA.md" to "Función $id · "+when(id){
             "size"->"56, 72 u 88 dp"
@@ -55,7 +59,7 @@ internal object Guide {
         while(true){
             val menu=children(node)
             if(menu.isEmpty())return null
-            val selection=norm(choose("Petición: $goal\nRuta: /$node\n"+page(node)+"\nElige un nombre exacto o salir."))
+            val selection=norm(choose("Petición: $goal\nRuta: /$node\n"+pages.getValue(node+"GUIA.md")+"\nElige un nombre exacto o salir."))
             val key=menu.singleOrNull{norm(it)==selection}?:return null
             val path=node+key
             val id=routes.entries.find{it.value==path}?.key
@@ -72,9 +76,11 @@ internal object Guide {
     fun steps(text:String)=text.split(Regex("""(?i)\s*(?:;|,?\s+y\s+(?:luego\s+)?(?=muevete|muévete|movete|agranda|achica|hazte|ve a dormir|duerme|descansa|despierta|activa|desactiva|no me molestes|crea|guarda|lee |borra|muestra|oculta))\s*"""))
     fun parse(raw:String):Action?{
         val original=raw.trim().trimEnd('?','!').replace(Regex("""(?i)^(?:¿|¡)?(?:(?:digi|roko)[, ]+)?(?:(?:por favor|puedes|podés|podrías)[, ]+)?"""),"")
-        val s=norm(original).removeSuffix(" por favor")
+        val s=norm(original).removeSuffix(" por favor").replace("el tamano de tu widget","tu tamano").replace("el tamano del widget","tu tamano")
         fun has(pattern:String)=Regex(pattern).containsMatchIn(s)
         fun match(pattern:String)=s.matches(Regex(pattern))
+        if(match("""(?:anotalo|guardalo|anota eso|guarda eso)(?: en (?:un|una) (?:documento|nota))?(?: para .*|$)"""))return Action("remember")
+        if(match("que tamano tienes|cuanto mides|que tamano tiene tu widget"))return Action("dimensions")
         val doc=Regex("""(?i)^(crea|creá|crear|guarda|guardá|guardar|escribe|escribí|edita|edita[r]|añade|agrega|lee|leer|abre|elimina|borra|mueve|renombra|busca) (?:el |la |una? |en |en el )?(documento|archivo|nota|carpeta) (.+)$""",RegexOption.DOT_MATCHES_ALL).matchEntire(original)
         if(doc!=null){
             val (verb,kind,arg)=doc.destructured
@@ -100,10 +106,10 @@ internal object Guide {
         }
         if(match("reanuda los saludos|fin del silencio"))return Action("quiet","0")
         if(match("""(?:muevete|movete|ve|ponte|anda|desplazate)(?: a la| hacia la| al| a)? (izquierda|derecha|centro)"""))return Action("move",s.substringAfterLast(' '))
-        if(match("""(?:activa|desactiva|apaga|enciende|oculta|muestra) (?:el |la |las )?(?:sonido|vibracion|senales|iconos)"""))return Action(when{
-            "sonido" in s->"sound";"vibracion" in s->"haptic";else->"signals"
+        if(match("""(?:activa|desactiva|apaga|enciende|oculta|muestra) (?:el |la |las )?(?:sonido|vibracion|senales|iconos|animaciones|animacion)"""))return Action(when{
+            "animacion" in s->"animation";"sonido" in s->"sound";"vibracion" in s->"haptic";else->"signals"
         },has("^(activa|enciende|muestra)").toString())
-        if(match("""(?:agranda|agrandate|achica|achicate|aumenta|reduce|hazte|ponte|cambia|quiero que seas|haz)(?: (?:tu |el )?(?:tamano|widget|tamano del widget))?(?: a)?(?: un poco)?(?: mas)?(?: grande| pequeno| chico| mediano)?""")){
+        if(match("""(?:agrandar|agranda|agrandate|achica|achicate|aumenta|reduce|hazte|ponte|cambia|quiero que seas|haz)(?: (?:tu |el )?(?:tamano|widget|tamano del widget))?(?: a)?(?: un poco)?(?: mas)?(?: grande| pequeno| chico| mediano)?""")){
             val arg=when{
                 "mediano" in s->"72"
                 "pequeno" in s||"chico" in s||has("^(achica|reduce)")->if(" a pequeno" in s)"56" else "-"

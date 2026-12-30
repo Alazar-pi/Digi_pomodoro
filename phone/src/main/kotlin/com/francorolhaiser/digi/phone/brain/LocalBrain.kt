@@ -48,9 +48,10 @@ internal object LocalBrain {
     @Volatile var downloadStatus="";private set
     fun storage(c:Context):String{
         val file=model(c)
+        if(!hasModel(c))return "No tengo un modelo instalado. Carpeta interna · "+dir(c).absolutePath
         return "Modelo local · "+file.absolutePath+"\nTamaño · "+file.length()/1000000+" MB · libres "+file.parentFile?.usableSpace?.div(1000000)+" MB"
     }
-    fun modelLabel(c:Context)=if(model(c)==internalModel(c))"Modelo importado · "+model(c).name else "Gemma 4 E2B · "+model(c).name
+    fun modelLabel(c:Context)=if(!hasModel(c))"No tengo un modelo instalado." else if(model(c)==internalModel(c))"Modelo importado · "+model(c).name else "Gemma 4 E2B · "+model(c).name
     @Volatile private var sessionNow:Conversation?=null
     @Volatile var since=0L;private set
     fun cancel(){
@@ -434,28 +435,27 @@ internal object LocalBrain {
     }
     fun chat(c:Context,text:String,done:(String)->Unit):Boolean{
         val ctx=c.applicationContext;val s=store(ctx);val message=text.trim().take(500)
-        if(message.isEmpty()||!hasModel(ctx))return false
+        if(message.isEmpty())return false
         var reply=""
         return submit({token ->
-            s.flag("manual_sleep",false,true)
             instinct="SOCIABILIDAD";phase="Conversar"
-            s.putLong("nap_until",0L)
-            if(s.loadPercent()>=95||s.working().size>=60)compactChat(ctx,s,token)
+            if(hasModel(ctx)&&(s.loadPercent()>=95||s.working().size>=60))compactChat(ctx,s,token)
             val greeting=s.text("invite").takeIf{it in Needs.greetings}
             val name=DigiMemory.identity(ctx).name
             val user=s.text("user_name")
             var count=0
             val hub=AgentHub(ctx,s)
+            var slept=false
             val handled=hub.run(message,name,{active(token)},{status=it;phase=it},{
                 infer(ctx,it,token,24,mode=Mode.AGENT)
             },{
                 phase="Consolidar";instinct="CONSERVACION"
                 settleMemory(ctx,s,token,true)
-                s.flag("manual_sleep",true,true)
+                s.flag("manual_sleep",true,true);slept=true
             })
             if(handled!=null){
                 check(active(token))
-                if(!s.flag("manual_sleep"))contact(s)
+                if(!slept){s.flag("manual_sleep",false,true);contact(s)}
                 Social.event(s,"action")
                 s.chat("Tú",message);s.chat(name,handled)
                 if(s.flag("manual_sleep"))s.put("active_chat","[]") else s.meter(0)
@@ -463,6 +463,11 @@ internal object LocalBrain {
                 status=if(s.flag("manual_sleep"))"Dormido" else "Listo";phase=""
                 return@submit
             }
+            if(!hasModel(ctx)&&!Dialogue.identity(message)){
+                reply="Instala el modelo en Mente para conversar. Puedo ejecutar órdenes locales como «agranda tu widget»."
+                s.chat("Tú",message);s.chat(name,reply);status="Sin modelo";phase="";return@submit
+            }
+            s.flag("manual_sleep",false,true);s.putLong("nap_until",0)
             if(Dialogue.identity(message)){
                 reply="Me llamo $name. Soy tu compañero digital."
             }else if(message.trim('¿','?',' ','!','.').lowercase() in listOf("cómo me llamo","como me llamo","cuál es mi nombre","cual es mi nombre")){

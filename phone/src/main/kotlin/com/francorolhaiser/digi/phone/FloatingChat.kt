@@ -66,7 +66,7 @@ internal class FloatingChat(private val c:Context,private val wm:WindowManager){
         setResponse(when{
             pending||state==Signal.TALK->"Pensando…"
             invite.isNotBlank()->invite
-            state==Signal.SETUP->"Abre Mente para instalar mi modelo local."
+            state==Signal.SETUP&&row==null->"Abre Mente para instalar mi modelo local."
             busy->LocalBrain.status
             row?.optString("role")=="Tú"->"Tu mensaje está en el historial."
             else->row?.optString("text")?:"¡Hola! Puedes escribirme o dictar un mensaje."

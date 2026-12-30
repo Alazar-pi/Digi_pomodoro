@@ -386,13 +386,13 @@ class PhoneActivity:Activity(){
         currentChat.text=when{
             Lab.running.get()->"Evaluación en curso · "+Lab.count+"/"+Lab.total
             busy->formatTime(SystemClock.elapsedRealtime()-LocalBrain.since)+" · "+LocalBrain.status
-            !LocalBrain.hasModel(this)->"Configura el modelo para conversar."
+            !LocalBrain.hasModel(this)->"Órdenes locales disponibles. Instala el modelo para conversar."
             LocalBrain.sleeping(this)->"Enviar un mensaje despertará a Digi."
             store.flag("style")->"Toca una respuesta para aprobarla o corregirla."
             else->"Chat local · También puedes hablar desde la viñeta."
         }
         submitChat.text=if(busy)"Cancelar" else "Enviar"
-        submitChat.isEnabled=busy||LocalBrain.hasModel(this)
+        submitChat.isEnabled=true
         submitChat.alpha=if(submitChat.isEnabled)1f else .55f
         val rows=store.rows("chat",24)
         val signature=rows.joinToString("|"){it.toString()}

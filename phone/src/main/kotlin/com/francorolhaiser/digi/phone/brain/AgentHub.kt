@@ -15,7 +15,7 @@ internal class AgentHub(val c:Context,val s:BrainStore){
         "size"->prefs.getInt("pet_size",56).toString()
         "move"->DigiMemory.body(c).x.toString()
         "quiet"->s.long("quiet_until").toString()
-        "sound","signals","haptic"->prefs.getBoolean(id,id!="sound").toString()
+        "sound","signals","haptic","animation"->prefs.getBoolean(id,id!="sound").toString()
         else->error("Ajuste desconocido")
     }
     private fun set(id:String,v:String){
@@ -26,7 +26,7 @@ internal class AgentHub(val c:Context,val s:BrainStore){
                 prefs.edit().putLong("agent_move",System.nanoTime()).apply()
             }
             "quiet"->{s.putLong("quiet_until",v.toLong());s.put("invite","")}
-            "sound","signals","haptic"->check(prefs.edit().putBoolean(id,v.toBoolean()).commit())
+            "sound","signals","haptic","animation"->check(prefs.edit().putBoolean(id,v.toBoolean()).commit())
             else->error("Ajuste desconocido")
         }
         check(current(id)==v){"No se pudo verificar el cambio"}
@@ -41,7 +41,7 @@ internal class AgentHub(val c:Context,val s:BrainStore){
                 require(key=="move"||current(key)==new){"El ajuste cambió fuera del chat"}
                 set(key,old)
             }
-            "size","move","quiet","sound","haptic","signals"->{
+            "size","move","quiet","sound","haptic","signals","animation"->{
                 val old=current(id)
                 val value=when(id){
                     "size"->when(cmd.arg){"+"->(old.toInt()+16).coerceAtMost(88).toString();"-"->(old.toInt()-16).coerceAtLeast(56).toString();else->cmd.arg}
@@ -57,7 +57,7 @@ internal class AgentHub(val c:Context,val s:BrainStore){
                     "size"->"Tamaño del widget · $value dp"
                     "move"->"Posición · "+cmd.arg
                     "quiet"->if(value=="0")"Silencio terminado" else "Saludos en pausa durante "+cmd.arg+" min"
-                    else->mapOf("signals" to "Señales","sound" to "Sonido","haptic" to "Vibración")[id]+if(value=="true")" · sí" else " · no"
+                    else->mapOf("animation" to "Animaciones","signals" to "Señales","sound" to "Sonido","haptic" to "Vibración")[id]+if(value=="true")" · sí" else " · no"
                 }
                 if(old==value&&id!="move")return@synchronized "Ya estaba así. $title"
                 set(id,value)
@@ -78,6 +78,7 @@ internal class AgentHub(val c:Context,val s:BrainStore){
         fun read(key:String)=tools.execute(key,JSONObject())
         return when(a.id){
             "state"->feel()
+            "dimensions"->"Mi widget mide "+current("size")+" dp."
             "body"->read("estado")
             "device"->read("entorno")
             "storage"->LocalBrain.storage(c)+"\n"+read("archivos")
@@ -101,7 +102,8 @@ internal class AgentHub(val c:Context,val s:BrainStore){
             if(actions.any{it!=null})return "No entendí todos los pasos. Pídelos por separado."
             val q=Guide.norm(text)
             if(!Regex("""\b(tu widget|tu configuracion|tus funciones|tu tamano|tu version|tu almacenamiento|tu memoria|tu bateria|tus herramientas|tu modelo|tu estado|tus archivos|tu carpeta|tus habilidades|tu aspecto)\b""").containsMatchIn(q))return null
-            val cache="route_"+q.hashCode()
+            if(!LocalBrain.hasModel(c))return "Para interpretar esa consulta necesito el modelo de chat."
+            val cache="route_"+(q.hashCode() and 31)
             val cached=s.text(cache).takeIf{it in Guide.readOnly&&s.text(cache+"_q")==q}
             val selected=cached?.let{Action(it)}?:Guide.browse(text){
                 check(alive());progress("Consultando guía");choose(it)
@@ -113,9 +115,17 @@ internal class AgentHub(val c:Context,val s:BrainStore){
         val results=mutableListOf<String>()
         for(a in plan){
             check(alive()){"Cancelado"}
-            progress(Guide.routes.getValue(a.id))
+            val path=Guide.routes.getValue(a.id)
+            check(Guide.pages.containsKey(path+"/GUIA.md"))
+            progress(path)
             try{
                 results.add(when(a.id){
+                    "remember"->{
+                        val row=s.rows("chat",1).lastOrNull()
+                        val value=row?.optString("text").orEmpty()
+                        require(value.isNotBlank()){"No hay una respuesta anterior para guardar"}
+                        change(Action("write","nota-"+System.currentTimeMillis(),value))
+                    }
                     "sleep"->{sleep();"Descanso iniciado."}
                     "wake"->{s.flag("manual_sleep",false,true);s.putLong("nap_until",0); "Estoy despierto."}
                     in Guide.readOnly->query(a)

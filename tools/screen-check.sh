@@ -90,6 +90,8 @@ tap Chat
 snap chat
 tap Mente
 snap mente
+tap "Laboratorio cognitivo"
+snap laboratorio
 tap Sistema
 snap ajustes
 tap 'Activar Digi'
@@ -112,7 +114,7 @@ javac -source 8 -target 8 -classpath "$android" -d "$probe/classes" tools/Gestur
 (cd "$probe/dex"; zip -q "$probe/base.apk" classes.dex)
 "$bt/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android --out "$probe/test.apk" "$probe/base.apk"
 adb install --no-streaming -t "$probe/test.apk"
-adb shell am instrument -w digi.test/digi.test.GestureProbe
-for name in double-tap shaken refuge greeting held; do
+adb shell am instrument -w digi.test/digi.test.GestureProbe | tee "$out/agent.txt"
+for name in double-tap shaken refuge greeting held larger; do
   adb pull "/sdcard/Android/data/$pkg/files/$name.png" "$out/$name.png"
 done
