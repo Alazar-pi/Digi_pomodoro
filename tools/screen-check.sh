@@ -21,11 +21,13 @@ emulator -list-avds
 keytool -genkeypair -keystore "$RUNNER_TEMP/check.p12" -alias check -storepass android -keypass android -keyalg RSA -dname CN=Temporary -validity 3
 "$sdk/build-tools/35.0.0/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android --out "$RUNNER_TEMP/test.apk" "$out/Digi-unsigned.apk"
 acceleration=auto
-if [[ ! -w /dev/kvm ]]; then acceleration=off;fi
-"$sdk/emulator/emulator" -avd digi_check -accel "$acceleration" -partition-size 2048 -no-metrics -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -no-boot-anim -memory 2304 -cores 2 >"$RUNNER_TEMP/emulator.log" 2>&1 &
+mkdir -p "$HOME/.android"
+adb start-server
+if [[ ! -w /dev/kvm ]]; then acceleration=off;export ANDROID_I_WANT_MY_TCG=yes;fi
+"$sdk/emulator/emulator" -avd digi_check -accel "$acceleration" -partition-size 2048 -feature -Vulkan -no-metrics -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -no-boot-anim -memory 2304 -cores 2 >"$RUNNER_TEMP/emulator.log" 2>&1 &
 pid=$!
 trap 'tail -35 "$RUNNER_TEMP/emulator.log"; timeout 4 adb logcat -d -b crash | tail -45; kill "$pid" || true' EXIT
-for i in $(seq 1 125); do
+for i in $(seq 1 165); do
  kill -0 "$pid" || exit 2
  if [[ "$(timeout 6 adb shell getprop sys.boot_completed 2>/dev/null|tr -d '\r')" == 1 ]]; then break;fi
  sleep 2
