@@ -63,6 +63,7 @@ java -Xmx3g -cp "$gradlelib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -Xskip
   phone/src/test/kotlin/com/francorolhaiser/digi/phone/CognitionChecks.kt
 java -cp "$out/checks:$out/deps/kotlin-stdlib.jar" com.francorolhaiser.digi.phone.CognitionChecks | tee "$out/dist/checks.txt"
 java -cp "$out/classes:$out/deps/kotlin-stdlib.jar" com.francorolhaiser.digi.phone.brain.PracticeChecks | tee -a "$out/dist/checks.txt"
+java -cp "$out/classes:$out/deps/kotlin-stdlib.jar" com.francorolhaiser.digi.phone.PresenceChecks | tee -a "$out/dist/checks.txt"
 java -cp "$out/classes:$out/deps/kotlin-stdlib.jar" com.francorolhaiser.digi.phone.brain.StyleChecks phone/src/main/assets/qwen/bpe.bin build-qwen/spanish.txt | tee -a "$out/dist/checks.txt"
 build-qwen/host/digiq build-qwen build-qwen/spanish.txt | tee -a "$out/dist/checks.txt"
 python3 - "$out" <<'PY'
@@ -100,3 +101,4 @@ PY
 "$bt/zipalign" -c -P 16 4 "$out/dist/Digi-unsigned.apk"
 "$bt/aapt2" dump badging "$out/dist/Digi-unsigned.apk" | tee "$out/dist/badging.txt"
 cp "$bt/lib/apksigner.jar" "$out/dist/apksigner.jar"
+

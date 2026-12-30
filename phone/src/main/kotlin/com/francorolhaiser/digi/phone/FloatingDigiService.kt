@@ -47,6 +47,10 @@ class FloatingDigiService:Service(){
     private var lastResourceAt=0L
     private var cachedResources:com.francorolhaiser.digi.phone.resources.ResourceSnapshot?=null
     private var touchActive=false
+    private var size=56
+    private var marker=Signal.READY
+    private var signals=true
+    private var nextSignal=0L
     private var cognitiveCheck=0L
     private var backgroundWake:PowerManager.WakeLock?=null
     private var wakeRenewAt=0L
@@ -109,12 +113,12 @@ class FloatingDigiService:Service(){
             val size=Point();@Suppress("DEPRECATION") wm.defaultDisplay.getRealSize(size);Rect(0,0,size.x,size.y)
         }
         val margins=px(8f);val top=px(38f);val bottom=px(76f)
-        return Rect(full.left+margins,full.top+top,max(full.left+margins,full.right-margins-px(56f)),max(full.top+top,full.bottom-bottom-px(56f)))
+        return Rect(full.left+margins,full.top+top,max(full.left+margins,full.right-margins-px(size.toFloat())),max(full.top+top,full.bottom-bottom-px(size.toFloat())))
     }
     private fun show(){
         if(attached)return
         val view=PetView(this)
-        val p=WindowManager.LayoutParams(px(56f),px(56f),WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        val p=WindowManager.LayoutParams(px(size.toFloat()),px(size.toFloat()),WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT).apply{gravity=Gravity.TOP or Gravity.LEFT}
         pet=view;params=p;position(false)
@@ -132,8 +136,9 @@ class FloatingDigiService:Service(){
         val safeFlags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
         val flags=safeFlags or (if(model.hiding)WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0)
         val alpha=if(model.hiding).64f else 1f
-        val changed=nx!=p.x||ny!=p.y||p.flags!=flags||p.alpha!=alpha
-        p.x=nx;p.y=ny;p.flags=flags;p.alpha=alpha
+        val dimension=px(size.toFloat())
+        val changed=p.width!=dimension||nx!=p.x||ny!=p.y||p.flags!=flags||p.alpha!=alpha
+        p.width=dimension;p.height=dimension;p.x=nx;p.y=ny;p.flags=flags;p.alpha=alpha
         if(changed&&update&&attached)runCatching{wm.updateViewLayout(pet,p)}
     }
     private fun decide(event:Event){
@@ -192,11 +197,21 @@ class FloatingDigiService:Service(){
             val shouldShow=screen&&!sensitive&&Settings.canDrawOverlays(this@FloatingDigiService)
             val dt=if(lastTick==0L)0f else ((now-lastTick)/1000f).coerceIn(0f,.15f);lastTick=now
             if(shouldShow){
+                if(now>=nextSignal){
+                    nextSignal=now+500
+                    val n=overlaySize(prefs().getInt("pet_size",56))
+                    if(n!=size){chat.close();size=n}
+                    signals=prefs().getBoolean("signals",true)
+                    marker=LocalBrain.presence(this@FloatingDigiService)
+                    pet?.contentDescription=DigiMemory.identity(this@FloatingDigiService).name+", "+marker.title+". Activa para conversar."
+                }
                 show()
                 chat.expire()
-                if(!touchActive&&!chat.open){
-                    val sleeping=LocalBrain.instinct=="CONSERVACION"
+                val sleeping=LocalBrain.sleeping(this@FloatingDigiService)
+                if(!touchActive){
                     if(model.reflectSleep(sleeping))core.finish(Outcome.CANCELLED,"Cambio de instinto")
+                }
+                if(!touchActive&&!chat.open){
                     val wasWalking=model.walking
                     if(!sleeping)model.step(dt,false,LocalBrain.instinct=="SOCIABILIDAD")
                     if(wasWalking&&!model.walking){core.finish(Outcome.SUCCESS,"Movimiento terminado");saveBody()}
@@ -204,9 +219,14 @@ class FloatingDigiService:Service(){
                 }
                 bodyState=model.mood.name
                 position();pet?.invalidate()
-            }else hide()
+            }else if(attached)hide()
             handler.postDelayed(this,if(shouldShow)if(model.walking||model.mood!=FloatingDigiModel.Mood.SLEEP)80L else 250L else 1000L)
         }
+    }
+    override fun onConfigurationChanged(config:android.content.res.Configuration){
+        super.onConfigurationChanged(config)
+        if(::chat.isInitialized)chat.close()
+        if(attached)position()
     }
     override fun onDestroy(){
         running=false;releaseWake();LocalBrain.stop();core.pause();bodyState="Detenido";foregroundApp=null;sampleGeneration++;handler.removeCallbacksAndMessages(null)
@@ -234,16 +254,17 @@ class FloatingDigiService:Service(){
                 MotionEvent.ACTION_MOVE->{
                     val dx=e.rawX-downX;val dy=e.rawY-downY
                     if(hypot(dx,dy)>px(6f))moved=true
+                    if(moved&&chat.open)chat.close()
                     if(moved&&!dragging){dragging=model.grab((SystemClock.elapsedRealtime()-downAt)/1000f);if(dragging)core.finish(Outcome.CANCELLED,"Desplazamiento manual")}
                     if(dragging){val b=bounds();model.moveTo(initialX+dx/b.width().coerceAtLeast(1),initialY+dy/b.height().coerceAtLeast(1));position();invalidate()}
                     return true
                 }
                 MotionEvent.ACTION_UP->{
                     if(dragging){model.recordDisplacement(initialX,initialY);saveAvoidance();model.release()}
-                    else if(!moved){performClick()
+                    else if(!moved){
                         if(SystemClock.elapsedRealtime()-downAt>=650L){decide(Event.MANUAL_POSE);saveBody();poseNoticeUntil=SystemClock.elapsedRealtime()+1700L}
                         else {
-                            val t=SystemClock.elapsedRealtime();if(t-lastTap in 1..350){handler.removeCallbacks(singleTap);lastTap=0;params?.let{chat.show(it.x,it.y)}}
+                            val t=SystemClock.elapsedRealtime();if(t-lastTap in 1..350){handler.removeCallbacks(singleTap);lastTap=0;performClick()}
                             else{lastTap=t;handler.postDelayed(singleTap,350)}
                         }
                     }
@@ -253,7 +274,11 @@ class FloatingDigiService:Service(){
             }
             return true
         }
-        override fun performClick():Boolean{super.performClick();return true}
+        override fun performClick():Boolean{
+            super.performClick()
+            params?.let{chat.show(it.x,it.y,it.width)}
+            return true
+        }
         private fun r(c:Canvas,x:Float,y:Float,w:Float,h:Float,color:Int){paint.color=color;c.drawRect(x,y,x+w,y+h,paint)}
         override fun onDraw(c:Canvas){
             c.save();c.scale(width/68f,height/66f)
@@ -340,6 +365,21 @@ class FloatingDigiService:Service(){
                 }
                 drag||curious->{r(c,48f,7f,2f,6f,ink);r(c,48f,15f,2f,2f,ink)}
             }
+            if(signals&&!hidden&&!drag&&marker.mark.isNotEmpty()){
+                val tint=when(marker){
+                    Signal.INVITE->0xffffcf78.toInt()
+                    Signal.REST->0xffc1c7ff.toInt()
+                    Signal.LEARN->0xff96e2db.toInt()
+                    else->0xffc4e8b7.toInt()
+                }
+                val x=if(model.facingRight)47f else 1f
+                paint.color=0xff15231d.toInt()
+                c.drawRoundRect(x,1f,x+20f,18f,5f,5f,paint)
+                paint.color=tint
+                c.drawRoundRect(x+1.5f,2.5f,x+18.5f,16.5f,4f,4f,paint)
+                paint.color=0xff15231d.toInt();paint.typeface=Typeface.DEFAULT_BOLD;paint.textSize=13f
+                c.drawText(marker.mark,x+10f-paint.measureText(marker.mark)/2,14f,paint)
+            }
             if(SystemClock.elapsedRealtime()<poseNoticeUntil){
                 val label=when(model.manualPose){FloatingDigiModel.Pose.SIT->"sentado";FloatingDigiModel.Pose.LIE->"acostado";else->"libre"}
                 paint.typeface=Typeface.MONOSPACE;paint.textSize=8f;paint.color=0xff17241d.toInt()
@@ -350,3 +390,4 @@ class FloatingDigiService:Service(){
         }
     }
 }
+

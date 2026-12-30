@@ -309,11 +309,15 @@ internal object LocalBrain {
         if(busy.get())return false
         store(c).flag("gpu",gpu,true);worker.execute{unload()};return true
     }
+    fun sleeping(c:Context)=store(c).flag("manual_sleep")||instinct=="CONSERVACION"
+    fun presence(c:Context)=com.francorolhaiser.digi.phone.signal(sleeping(c),isBusy(),instinct,phase,store(c).text("invite").isNotBlank(),hasModel(c))
     fun chat(c:Context,text:String,done:(String)->Unit):Boolean{
         val ctx=c.applicationContext;val s=store(ctx);val message=text.trim().take(500)
         if(message.isEmpty()||!hasModel(ctx))return false
         var reply=""
         return submit({token ->
+            s.flag("manual_sleep",false,true)
+            instinct="SOCIABILIDAD";phase="Conversar"
             val transcript=s.rows("chat",8).joinToString("\n"){it.optString("role")+": "+it.optString("text")}.take(2000)
             val name=DigiMemory.identity(ctx).name
             s.observeUser(message)
@@ -341,13 +345,13 @@ internal object LocalBrain {
     }
     fun resolveInvitation(c:Context,accepted:Boolean):Boolean{
         val ctx=c.applicationContext;val s=store(ctx);val invite=s.text("invite")
-        if(invite.isBlank()||busy.get())return false
+        if(invite.isBlank()||busy.get()||(accepted&&!hasModel(ctx)))return false
         s.put("invite","");s.diary("Sociabilidad",if(accepted)"El usuario aceptó una iniciativa." else "El usuario pospuso o rechazó una iniciativa.")
         s.number("social_wait",0,true)
         if(accepted){
             s.chat("Tú","Acepto la actividad: $invite")
             return submit({token->
-                instinct=Instinct.SOCIABILIDAD.name;phase="Participar"
+                s.flag("manual_sleep",false,true);instinct=Instinct.SOCIABILIDAD.name;phase="Conversar"
                 val response=infer(ctx,DigiPrompts.SOCIAL_EVALUATE+" El usuario aceptó. Participa con una respuesta breve al siguiente tema: "+invite,token,180)
                 s.chat(DigiMemory.identity(ctx).name,response);s.diary("Actividad compartida",response);s.number("social_completed",s.number("social_completed")+1,true)
             })
@@ -498,3 +502,4 @@ internal object LocalBrain {
         }
     }
 }
+
