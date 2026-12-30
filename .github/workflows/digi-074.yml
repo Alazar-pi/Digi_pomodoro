@@ -20,6 +20,8 @@ jobs:
       - name: Simular respuestas, errores y cancelación sin modelo ni datos del teléfono
         run: |
           set -eu
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
           bash gradlew --version >/dev/null
           lib=$(find "$HOME/.gradle/wrapper/dists" -type d -path '*/gradle-8.9/lib' | head -1)
           src=phone/src/main/kotlin/com/francorolhaiser/digi/phone/brain
