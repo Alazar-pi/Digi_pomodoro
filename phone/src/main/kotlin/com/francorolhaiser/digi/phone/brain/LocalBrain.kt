@@ -262,11 +262,11 @@ internal object LocalBrain {
         REFLECT("Distingue hechos de interpretaciones."),
         REST("Consolida únicamente experiencias documentadas.")
     }
-    private fun runtime(c:Context,file:File,gpu:Boolean=store(c).flag("gpu")):Engine{
+    private fun runtime(c:Context,file:File,gpu:Boolean=store(c).flag("gpu"),window:Int=2048):Engine{
         if(engine==null||loadedPath!=file.absolutePath){
             unload();status="Cargando modelo local…"
             val backend=if(gpu)Backend.GPU() else Backend.CPU()
-            val newEngine=Engine(EngineConfig(modelPath=file.absolutePath,backend=backend,maxNumTokens=2048,cacheDir=c.cacheDir.path))
+            val newEngine=Engine(EngineConfig(modelPath=file.absolutePath,backend=backend,maxNumTokens=window,cacheDir=c.cacheDir.path))
             val start=SystemClock.elapsedRealtime();val up=SystemClock.uptimeMillis()
             try{newEngine.initialize()}catch(e:Throwable){runCatching{newEngine.close()};throw e}
             Metrics.record(c,"load",start,up)
@@ -376,68 +376,6 @@ internal object LocalBrain {
             android.system.Os.rename(part.absolutePath,internalModel(ctx).absolutePath)
         }finally{part.delete();progress=""}
     }
-    @Volatile var testingDevice=false
-        private set
-    fun tune(c:Context,done:(String?)->Unit):Boolean{
-        val ctx=c.applicationContext
-        val s=store(ctx)
-        if(!hasModel(ctx)||downloading(ctx))return false
-        return submit({token->
-            testingDevice=true
-            fun guard(){
-                check(active(token)){"Prueba cancelada"}
-                if(android.os.Build.VERSION.SDK_INT>=29)
-                    check(ctx.getSystemService(android.os.PowerManager::class.java).currentThermalStatus<3){"Prueba detenida por temperatura"}
-                val info=android.app.ActivityManager.MemoryInfo()
-                ctx.getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(info)
-                check(!info.lowMemory){"Prueba detenida por poca RAM"}
-            }
-            fun test(gpu:Boolean):Tuning.Score{
-                val label=if(gpu)"GPU" else "CPU"
-                unload()
-                guard()
-                status="Cargando $label"
-                val start=SystemClock.elapsedRealtime()
-                val e=runtime(ctx,model(ctx),gpu)
-                val load=SystemClock.elapsedRealtime()-start
-                val cfg=ConversationConfig(systemInstruction=Contents.of("Responde en español sin explicaciones."),
-                    samplerConfig=SamplerConfig(topK=1,topP=1.0,temperature=0.1),
-                    thinkingConfig=ThinkingConfig(enableThinking=false,thinkingTokenBudget=0),maxOutputToken=24)
-                guard()
-                status="Preparando $label"
-                send(e,cfg,"Responde solo con la palabra azul.",token)
-                var hits=0
-                val times=Tuning.cases.mapIndexed{i,(prompt,key)->
-                    guard()
-                    status="$label · prueba ${i+1} de 3"
-                    val t=SystemClock.elapsedRealtime()
-                    val a=send(e,cfg,prompt,token).first
-                    val dt=SystemClock.elapsedRealtime()-t
-                    if(a.trim().trim('.','"',' ','*').lowercase()==key)hits++
-                    dt
-                }
-                guard()
-                return Tuning.Score(hits,times.sorted()[1],load,android.os.Debug.getPss()/1024)
-            }
-            try{
-                guard()
-                s.put("tune_report","Prueba interrumpida. Puedes volver a iniciarla.")
-                val cpu=test(false)
-                guard()
-                // Never persist a tentative GPU backend. Native driver crashes must leave CPU usable.
-                s.flag("gpu",false,true)
-                s.put("tune_report","CPU · "+cpu.show()+"\nGPU sin completar. Se conserva CPU.")
-                val gpu=try{test(true)}catch(e:Exception){guard();null}catch(e:LinkageError){null}
-                unload()
-                guard()
-                val best=Tuning.useGpu(cpu,gpu)
-                s.flag("gpu",best,true)
-                s.put("tune_report","CPU · "+cpu.show()+"\nGPU · "+(gpu?.show()?:"prueba fallida o incompatible")+
-                    "\nRecomendación · "+if(best)"GPU" else "CPU")
-                status="Prueba terminada"
-            }finally{unload();testingDevice=false}
-        },done)
-    }
     fun changeBackend(c:Context,gpu:Boolean):Boolean{
         if(busy.get())return false
         store(c).flag("gpu",gpu,true);worker.execute{unload()};return true
@@ -464,18 +402,56 @@ internal object LocalBrain {
         return try{send(engine,cfg,req.input,token).also{count=it.second}}
             finally{if(!Lab.running.get())Metrics.record(ctx,"chat",start,up,count)}
     }
-    fun study(c:Context,data:Map<String,List<Growth.Vector>>?,notify:()->Unit,done:(String?)->Unit):Boolean{
+    fun ready85(c:Context)=ModelDownload.selected(c)&&model(c).length()==MODEL_SIZE&&!downloading(c)
+    fun study(c:Context,resume:Boolean,notify:()->Unit,done:(String?)->Unit):Boolean{
         val ctx=c.applicationContext
-        val models=listOfNotNull(false.takeIf{hasModel(ctx)},true.takeIf{Qwen.ready(ctx)})
-        if(models.isEmpty())return false
-        Lab.total=AgentBench.total(models.size)+(if(false in models)9 else 0)+(if(data==null)0 else models.size)
+        if(!ready85(ctx))return false
         return submit({token->
             instinct="Laboratorio";phase="Experimentos"
             try{
-                Research.batch(ctx,store(ctx),data,models,{active(token)&& !Lab.cancel},{unload()},notify){prompt,q,id->
-                    infer(ctx,prompt,token,if(id==9)64 else 96,q,if(id==7)Mode.CHAT else Mode.AGENT)
+                Run85.run(ctx,resume,{active(token)&& !Lab.cancel},notify,{unload()},
+                    {gpu,size->runtime(ctx,model(ctx),gpu,size);Unit}){prompt,native,think,trace->
+                    val tools=if(native) Matrix.actions.map{(name,desc)->tool(object:OpenApiTool{
+                        override fun getToolDescriptionJsonString()=JSONObject().put("name",name).put("description",desc)
+                            .put("parameters",JSONObject("""{"type":"object","properties":{}}""")).toString()
+                        override fun execute(paramsJsonString:String):String=error("Simulación")
+                    })} else emptyList()
+                    val cfg=ConversationConfig(systemInstruction=Contents.of(Matrix.system),tools=tools,
+                        automaticToolCalling=false,samplerConfig=SamplerConfig(topK=1,topP=1.0,temperature=0.1),
+                        thinkingConfig=ThinkingConfig(enableThinking=think>0,thinkingTokenBudget=think),maxOutputToken=think+112)
+                    val time=SystemClock.elapsedRealtime()
+                    requireNotNull(engine).createConversation(cfg).use{session->
+                        sessionNow=session
+                        val expired=AtomicBoolean(false)
+                        val alarm=timer.schedule({
+                            synchronized(expired){
+                                if(sessionNow===session){expired.set(true);runCatching{session.cancelProcess()}}
+                            }
+                            Unit
+                        },if(think>0||prompt.length>4000)240L else 90L,TimeUnit.SECONDS)
+                        try{
+                            check(active(token)&& !Lab.cancel)
+                            val answer=session.sendMessage(prompt)
+                            trace.put("ms",SystemClock.elapsedRealtime()-time)
+                            check(!expired.get()&&active(token)&& !Lab.cancel)
+                            runCatching{
+                                val b=session.javaClass.getMethod("getBenchmarkInfo").invoke(session)
+                                for((field,getter) in mapOf("ttftSec" to "getTimeToFirstTokenInSecond","tokensPerSec" to "getLastDecodeTokensPerSecond","inputTokens" to "getLastPrefillTokenCount","outputTokens" to "getLastDecodeTokenCount")){
+                                    val v=b.javaClass.getMethod(getter).invoke(b) as Number
+                                    if(v.toDouble().isFinite()&&v.toDouble()>0)trace.put(field,v)
+                                }
+                            }
+                            val text=answer.contents.contents.filterIsInstance<Content.Text>().joinToString(""){it.text}
+                            trace.put("text",text)
+                            if(native){
+                                trace.put("calls",com.google.gson.Gson().toJson(answer.toolCalls))
+                                val call=answer.toolCalls.singleOrNull()
+                                if(call!=null&&com.google.gson.Gson().toJson(call.arguments)=="{}")call.name else ""
+                            }else text.substringAfterLast("</think>").trim()
+                        }finally{alarm.cancel(false);synchronized(expired){sessionNow=null}}
+                    }
                 }
-                status="Evaluación finalizada"
+                status=Lab.label
             }finally{unload();instinct="En espera";phase=""}
         },done)
     }
@@ -497,6 +473,7 @@ internal object LocalBrain {
     fun chat(c:Context,text:String,done:(String)->Unit):Boolean{
         val ctx=c.applicationContext;val s=store(ctx);val message=text.trim().take(500)
         if(message.isEmpty())return false
+        Usage.hit(ctx,"Chat iniciado")
         var reply=""
         return submit({token ->
             instinct="SOCIABILIDAD";phase="Conversar"
@@ -560,7 +537,7 @@ internal object LocalBrain {
             status="Modelo disponible"
             if(s.text("invite").isNotBlank()){s.put("invite","");s.number("social_completed",s.number("social_completed")+1,true);s.diary("Actividad compartida","Conversación iniciada por el usuario tras una invitación.")}
             s.number("social_wait",0,true)
-        },{err->done(if(err!=null)"No se pudo responder: $err" else reply)})
+        },{err->Usage.hit(ctx,when{err==null->"Chat completado";err.contains("ancel")->"Chat cancelado";else->"Chat con error"});done(if(err!=null)"No se pudo responder: $err" else reply)})
     }
     fun resolveInvitation(c:Context,accepted:Boolean):Boolean{
         val ctx=c.applicationContext;val s=store(ctx);val invite=s.text("invite")
@@ -616,7 +593,7 @@ internal object LocalBrain {
                     s.putLong("invite_at",now);s.put("invite",invite)
                     s.diary("Sociabilidad","Iniciativa pendiente de respuesta: "+invite.take(160));s.number("social_wait",0,true);phase="Esperar"
                 }
-                Instinct.CONSERVACION -> rest(ctx,s,token)
+                Instinct.CONSERVACION -> {Usage.hit(ctx,if(force)"Ciclo manual" else "Descanso automático");rest(ctx,s,token)}
             }
         })
         return accepted
@@ -635,7 +612,7 @@ internal object LocalBrain {
         instinct=Instinct.CONSERVACION.name;phase="Consolidar";status="Guardando recuerdos…"
         try{
             RestCycle.run({
-                settleMemory(s,token)
+                settleMemory(s,token);Usage.hit(ctx,"Descanso completado")
                 s.diary("Conservación","Memoria consolidada y contexto activo vacío.")
             },{
                 check(active(token)){"Descanso cancelado"}
@@ -680,4 +657,3 @@ internal object LocalBrain {
         }
     }
 }
-

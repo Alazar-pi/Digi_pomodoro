@@ -43,23 +43,18 @@ class LabService:Service(){
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
         if(intent?.action=="cancel"){Lab.cancel=true;if(owner)LocalBrain.cancel();if(!owner)stopSelf();return START_NOT_STICKY}
         if(!Lab.running.compareAndSet(false,true))return START_NOT_STICKY
-        owner=true;Lab.cancel=false;Lab.count=0;Lab.label="Preparando el modelo"
+        owner=true;Lab.total=Matrix.plan.size;Lab.cancel=false;Lab.count=0;Lab.label="Preparando el modelo"
         val nm=getSystemService(NotificationManager::class.java)
         try{
             nm.createNotificationChannel(NotificationChannel("lab","Laboratorio cognitivo",NotificationManager.IMPORTANCE_LOW))
             startForeground(742,note())
-            lock=getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Digi:Lab").apply{acquire(3600000L)}
-            val samples=intent?.getStringExtra("samples")?.let{raw->
-                val doc=JSONObject(raw)
-                doc.keys().asSequence().associateWith{key->
-                    val a=doc.getJSONArray(key)
-                    List(4){i->val v=a.getJSONArray(i);Growth.Vector(v.getDouble(0),v.getDouble(1),v.getDouble(2))}
-                }
-            }
-            var last=-1
-            if(!LocalBrain.study(applicationContext,samples,{
-                if(last!=Lab.count){last=Lab.count;runCatching{nm.notify(742,note())}}
+            lock=getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Digi:Lab").apply{acquire(14400000L)}
+            var last=0L
+            Usage.hit(applicationContext,"Laboratorio iniciado")
+            if(!LocalBrain.study(applicationContext,intent?.getBooleanExtra("resume",false)==true,{
+                if(SystemClock.elapsedRealtime()-last>=1500){last=SystemClock.elapsedRealtime();runCatching{nm.notify(742,note())}}
             },{err->
+                    Usage.hit(applicationContext,when{err!=null->"Laboratorio con error";Lab.cancel->"Laboratorio cancelado";Lab.count==Lab.total->"Laboratorio terminado";else->"Laboratorio parcial"})
                     if(err!=null)Lab.label="Evaluación detenida · "+err
                     stopSelf()
                 })){Lab.label="Modelo ausente u ocupado";stopSelf()}

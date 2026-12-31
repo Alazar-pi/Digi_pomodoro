@@ -33,7 +33,7 @@ internal class FloatingChat(private val c:Context,private val wm:WindowManager){
     private fun dp(n:Int)=(n*c.resources.displayMetrics.density+.5f).toInt()
     private fun shape(fill:Int,r:Int)=GradientDrawable().apply{setColor(fill);cornerRadius=dp(r).toFloat();setStroke(dp(1),0xff39444c.toInt())}
     private fun label(text:String,size:Float)=TextView(c).apply{this.text=text;textSize=size;setTextColor(0xfff4f4f0.toInt())}
-    private fun button(text:String,action:()->Unit)=Button(c).apply{this.text=text;setTextColor(0xfff4f4f0.toInt());textSize=12f;isAllCaps=false;minWidth=0;minimumWidth=0;minHeight=dp(48);setPadding(dp(5),dp(6),dp(5),dp(6));background=shape(0xff252b35.toInt(),14);setOnClickListener{last=SystemClock.elapsedRealtime();action()}}
+    private fun button(text:String,action:()->Unit)=Button(c).apply{this.text=text;setTextColor(0xfff4f4f0.toInt());textSize=12f;isAllCaps=false;minWidth=0;minimumWidth=0;minHeight=dp(48);setPadding(dp(5),dp(6),dp(5),dp(6));background=shape(0xff252b35.toInt(),14);setOnClickListener{com.francorolhaiser.digi.phone.brain.Usage.hit(c,"Widget · "+text);last=SystemClock.elapsedRealtime();action()}}
     private fun expand(){
         val target=if(LocalBrain.hasModel(c))1 else 2
         if(draft.isNotBlank())com.francorolhaiser.digi.phone.memory.DigiMemory.prefs(c).edit().putString("handoff",draft).apply()
@@ -196,4 +196,3 @@ internal class FloatingChat(private val c:Context,private val wm:WindowManager){
         heading=null;inviteRow=null;panel=null;input=null;response=null;scroll=null;send=null
     }
 }
-

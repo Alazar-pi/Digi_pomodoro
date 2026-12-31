@@ -330,7 +330,7 @@ class FloatingDigiService:Service(){
                 if(dragging)core.finish(Outcome.CANCELLED,"Desplazamiento manual")
             }
             if(dragging){
-                if(track(e)){breakFree();return true}
+                if(track(e)){com.francorolhaiser.digi.phone.brain.Usage.hit(context,"Widget · agitar");breakFree();return true}
                 val b=bounds()
                 model.moveTo(initialX+dx/b.width().coerceAtLeast(1),initialY+dy/b.height().coerceAtLeast(1))
                 position();invalidate()
@@ -339,7 +339,7 @@ class FloatingDigiService:Service(){
                 touchActive=false;lastInteraction=SystemClock.elapsedRealtime()
                 when{
                     dragging->{
-                        dragging=false;model.recordDisplacement(initialX,initialY);saveAvoidance()
+                        com.francorolhaiser.digi.phone.brain.Usage.hit(context,"Widget · mover");dragging=false;model.recordDisplacement(initialX,initialY);saveAvoidance()
                         if(prefs().getBoolean("dock",false))model.moveTo(if(model.x<.5f)0f else 1f,model.y)
                         model.release();saveBody()
                     }
@@ -357,7 +357,7 @@ class FloatingDigiService:Service(){
         }
         override fun performClick():Boolean{
             if(model.upset)return false
-            greeting.close();resetTaps();super.performClick()
+            com.francorolhaiser.digi.phone.brain.Usage.hit(context,"Widget · abrir");greeting.close();resetTaps();super.performClick()
             params?.let{chat.show(it.x,it.y,it.width)}
             return true
         }
@@ -491,4 +491,3 @@ class FloatingDigiService:Service(){
         }
     }
 }
-

@@ -15,6 +15,7 @@ import android.widget.Toast
 import com.francorolhaiser.digi.phone.brain.Lab
 import com.francorolhaiser.digi.phone.brain.PublicLab
 import org.json.JSONObject
+import com.francorolhaiser.digi.phone.brain.Parts85
 import java.net.URL
 import java.security.KeyStore
 import java.util.concurrent.atomic.AtomicBoolean
@@ -82,6 +83,8 @@ internal object LabShare {
             message(a,"No se puede publicar este informe. Puedes guardar el JSON local.");return
         }
         val direct=prefs(a).contains("data")
+        val parts=Parts85.split(data.body)
+        var page=0
         val withAnswers=android.widget.CheckBox(a).apply{
             text="Incluir respuestas de matemáticas para revisión"
             isChecked=review.isNotBlank()
@@ -97,7 +100,20 @@ internal object LabShare {
             text="La publicación será pública en $repo con tu usuario de GitHub. No incluye conversaciones privadas ni preferencias.\n"
         })
         if(review.isNotBlank())column.addView(withAnswers)
-        val preview=android.widget.TextView(a).apply{text=selected().body;setTextIsSelectable(true)}
+        val preview=android.widget.TextView(a).apply{text=if(parts.size>1)parts.first() else selected().body;setTextIsSelectable(true)}
+        if(parts.size>1){
+            preview.text=parts.first()
+            val label=android.widget.TextView(a).apply{text="Parte 1 de "+parts.size+" · Se publicarán todas como incidencia y comentarios."}
+            column.addView(label)
+            column.addView(android.widget.Button(a).apply{
+                text="Siguiente parte"
+                setOnClickListener{
+                    page=(page+1)%parts.size
+                    label.text="Parte "+(page+1)+" de "+parts.size
+                    preview.text=parts[page]
+                }
+            })
+        }
         column.addView(preview)
         withAnswers.setOnCheckedChangeListener{_,_->preview.text=selected().body}
         val dialog=AlertDialog.Builder(a).setTitle("Informe público · GitHub")
@@ -111,6 +127,7 @@ internal object LabShare {
         dialog.show()
     }
     private fun draft(a:Activity,data:PublicLab){
+        if(data.body.length>7800){message(a,"Configura el envío directo para informes largos.");return}
         val url=Uri.parse("https://github.com/$repo/issues/new").buildUpon()
             .appendQueryParameter("title",data.title).appendQueryParameter("body",data.body).build().toString()
         if(url.length>7800){
@@ -121,29 +138,40 @@ internal object LabShare {
     }
     private fun send(a:Activity,data:PublicLab){
         if(!busy.compareAndSet(false,true))return
-        message(a,"Enviando el informe…")
+        message(a,"Enviando el informe. Mantén abierta la aplicación.")
         val c=a.applicationContext
         Thread{
             val result=runCatching{
                 val auth=token(c)
-                val request=JSONObject().put("title",data.title).put("body",data.body).toString().toByteArray()
-                val conn=URL("https://api.github.com/repos/$repo/issues").openConnection() as HttpsURLConnection
-                try{
-                    conn.instanceFollowRedirects=false
-                    conn.connectTimeout=15000;conn.readTimeout=20000
-                    conn.requestMethod="POST";conn.doOutput=true
-                    conn.setRequestProperty("Authorization","Bearer $auth")
-                    conn.setRequestProperty("User-Agent","Digi-Android")
-                    conn.setRequestProperty("Accept","application/vnd.github+json")
-                    conn.setRequestProperty("Content-Type","application/json; charset=utf-8")
-                    conn.setFixedLengthStreamingMode(request.size)
-                    conn.outputStream.use{it.write(request)}
-                    when(conn.responseCode){
-                        201->JSONObject(conn.inputStream.bufferedReader().use{it.readText()}).getInt("number")
-                        401,403,404,410,422->-conn.responseCode
-                        else->0
-                    }
-                }finally{conn.disconnect()}
+                val parts=Parts85.split(data.body)
+                val hash=java.security.MessageDigest.getInstance("SHA-256").digest((data.title+data.body).toByteArray()).joinToString(""){"%02x".format(it)}
+                val state=prefs(c)
+                var issue=state.getInt("issue_$hash",0)
+                val first=if(issue>0)state.getInt("next_$hash",1) else 0
+                for(i in first until parts.size){
+                    if(i>first)Thread.sleep(1200)
+                    val doc=JSONObject().put("body",if(parts.size==1)data.body else "### Parte "+(i+1)+" / "+parts.size+"\n\n"+parts[i])
+                    if(i==0)doc.put("title",data.title)
+                    val request=doc.toString().toByteArray()
+                    val url="https://api.github.com/repos/$repo/issues"+if(i==0)"" else "/$issue/comments"
+                    val conn=URL(url).openConnection() as HttpsURLConnection
+                    try{
+                        conn.instanceFollowRedirects=false
+                        conn.connectTimeout=15000;conn.readTimeout=30000
+                        conn.requestMethod="POST";conn.doOutput=true
+                        conn.setRequestProperty("Authorization","Bearer $auth")
+                        conn.setRequestProperty("User-Agent","Digi-Android")
+                        conn.setRequestProperty("Accept","application/vnd.github+json")
+                        conn.setRequestProperty("Content-Type","application/json; charset=utf-8")
+                        conn.setFixedLengthStreamingMode(request.size)
+                        conn.outputStream.use{it.write(request)}
+                        if(conn.responseCode!=201)return@runCatching -conn.responseCode
+                        val response=JSONObject(conn.inputStream.bufferedReader().use{it.readText()})
+                        if(i==0)issue=response.getInt("number")
+                        check(state.edit().putInt("issue_$hash",issue).putInt("next_$hash",i+1).commit())
+                    }finally{conn.disconnect()}
+                }
+                issue
             }.getOrDefault(0)
             busy.set(false)
             a.runOnUiThread{
@@ -158,7 +186,7 @@ internal object LabShare {
                     -404->"404 · Comprueba que la llave tenga acceso a Alazar-pi/Digi_pomodoro."
                     -410->"410 · Las incidencias están desactivadas."
                     -422->"422 · GitHub rechazó el informe. Guarda una copia local."
-                    else->"Sin confirmación. Revisa GitHub antes de repetir el envío."
+                    else->"Envío incompleto. Revisa GitHub y vuelve a exportar para continuar."
                 })
             }
         }.start()
