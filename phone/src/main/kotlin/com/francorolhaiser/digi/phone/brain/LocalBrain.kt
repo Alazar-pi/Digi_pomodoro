@@ -411,6 +411,20 @@ internal object LocalBrain {
         return try{send(engine,cfg,req.input,token).also{count=it.second}}
             finally{if(!Lab.running.get())Metrics.record(ctx,"chat",start,up,count)}
     }
+    fun study(c:Context,data:Map<String,List<Growth.Vector>>?,done:(String?)->Unit):Boolean{
+        val ctx=c.applicationContext
+        val models=listOfNotNull(false.takeIf{hasModel(ctx)},true.takeIf{data!=null&&Qwen.ready(ctx)})
+        if(models.isEmpty())return false
+        return submit({token->
+            instinct="Laboratorio";phase=if(data==null)"Lenguaje" else "Crecimiento"
+            try{
+                Research.run(ctx,store(ctx),data,models,{active(token)},{unload()}){prompt,q->
+                    infer(ctx,prompt,token,96,q,if(data==null)Mode.CHAT else Mode.AGENT)
+                }
+                status="Evaluación finalizada"
+            }finally{unload();instinct="En espera";phase=""}
+        },done)
+    }
     fun lab(ctx:Context,notify:()->Unit,done:(String?)->Unit):Boolean{
         if(!hasModel(ctx))return false
         return submit({token->

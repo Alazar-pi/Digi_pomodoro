@@ -76,9 +76,9 @@ internal object LabShare {
         }else dialog.setNegativeButton("Cancelar",null)
         dialog.show()
     }
-    fun preview(a:Activity){
+    fun preview(a:Activity,report:PublicLab?=null){
         if(busy.get()){message(a,"Envío en curso.");return}
-        val data=runCatching{PublicLab.from(JSONObject(Lab.file(a).readText()))}.getOrElse{
+        val data=report?:runCatching{PublicLab.from(JSONObject(Lab.file(a).readText()))}.getOrElse{
             message(a,"No se puede publicar este informe. Puedes guardar el JSON local.");return
         }
         val direct=prefs(a).contains("data")

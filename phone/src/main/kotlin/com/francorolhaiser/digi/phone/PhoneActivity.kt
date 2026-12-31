@@ -22,7 +22,6 @@ import com.francorolhaiser.digi.phone.communication.*
 import com.francorolhaiser.digi.phone.communication.Message
 import com.francorolhaiser.digi.phone.brain.LocalBrain
 import com.francorolhaiser.digi.phone.brain.AndroidLearning
-import com.francorolhaiser.digi.phone.brain.RecipeLab
 import com.francorolhaiser.digi.phone.memory.DigiMemory
 import com.francorolhaiser.digi.phone.perception.DigiUsage
 import com.francorolhaiser.digi.phone.resources.DeviceResources
@@ -62,7 +61,7 @@ class PhoneActivity:Activity(){
     private fun meters(box:LinearLayout){
         needMeters.clear()
         val colors=if(light)listOf(0xff09634d,0xff204e9f,0xff6536ab)else listOf(0xff79e2b3,0xff79a8ff,0xffb59aff)
-        for((i,title) in listOf("Socializar","Explorar ⏸","Descansar").withIndex()){
+        for((i,title) in listOf("Socializar","Crecer ⏸","Descansar").withIndex()){
             val row=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
             val tint=colors[i].toInt()
             row.addView(label(title,14f,ink),LinearLayout.LayoutParams(dp(94),-2))
@@ -125,12 +124,8 @@ class PhoneActivity:Activity(){
         row.addView(b,LinearLayout.LayoutParams(0,-2,1f))
         box.addView(row,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
     }
-    private lateinit var explorerStatus:TextView
     private lateinit var brainStatus:TextView
     private lateinit var brainDiary:TextView
-    private lateinit var paths:LinearLayout
-    private var recipeStamp=""
-    private lateinit var brainSkills:TextView
     private lateinit var brainInvite:TextView
     private lateinit var brainLearning:TextView
     private lateinit var chatLog:LinearLayout
@@ -175,7 +170,7 @@ class PhoneActivity:Activity(){
     }
     override fun onSaveInstanceState(out:Bundle){out.putInt("tab",tab);out.putString("draft",draft);out.putBoolean("pendingPermission",pendingPermission);out.putStringArrayList("expanded",ArrayList(expanded));super.onSaveInstanceState(out)}
     override fun onResume(){super.onResume();visible=true;AppUpdates.resume(this);if(pendingPermission){pendingPermission=false;if(Settings.canDrawOverlays(this)&&!FloatingDigiService.running)toggleOverlay()};handler.removeCallbacks(refresh);handler.post(refresh)}
-    override fun onPause(){visible=false;handler.removeCallbacks(refresh);super.onPause()}
+    override fun onPause(){fieldStudy?.close();fieldStudy=null;visible=false;handler.removeCallbacks(refresh);super.onPause()}
     private var updateButton:Button?=null
     private var updateStatus:TextView?=null
     private fun render(){
@@ -394,8 +389,8 @@ class PhoneActivity:Activity(){
             busy->formatTime(SystemClock.elapsedRealtime()-LocalBrain.since)+" · "+LocalBrain.status
             !LocalBrain.hasModel(this)->"Órdenes locales disponibles. Instala el modelo para conversar."
             LocalBrain.sleeping(this)->"Volverá al chat al terminar de guardar."
-            store.flag("style")->"Toca una respuesta para aprobarla o corregirla."
-            else->"Chat local · También puedes hablar desde la viñeta."
+
+            else->"Mantén pulsada una respuesta para guardar tu preferencia."
         }
         submitChat.text=if(busy)"Cancelar" else "Enviar"
         submitChat.isEnabled=true
@@ -411,6 +406,20 @@ class PhoneActivity:Activity(){
             val original=j.optString("text")
             val view=chatLog.addText(role+"\n"+original,14f,if(role=="Tú")ink else accent)
             val mine=role=="Tú"
+            if(!mine&&i>0&&rows[i-1].optString("role")=="Tú"){
+                val question=rows[i-1].optString("text")
+                view.setOnLongClickListener{
+                    val field=EditText(this).apply{setText(original);maxLines=6;isSaveEnabled=false}
+                    AlertDialog.Builder(this).setTitle("Respuesta preferida").setView(field)
+                        .setMessage("Aprueba el texto o corrígelo. Se guarda en este teléfono sin cambiar el chat ni entrenar Gemma.")
+                        .setNegativeButton("Cancelar",null).setPositiveButton("Guardar"){_,_->
+                            val preferred=field.text.toString().trim()
+                            if(preferred.length !in 1..1200)noticeResult("Escribe entre 1 y 1200 caracteres.")
+                            else {store.preference(question,preferred,original);noticeResult("Preferencia guardada")}
+                        }.show()
+                    true
+                }
+            }
             view.setPadding(dp(14),dp(10),dp(14),dp(12))
             view.background=surface(if(mine&&light)0xffd8f3e8.toInt() else if(mine)0xff263c39.toInt() else card,17)
             view.textSize=16f
@@ -526,44 +535,116 @@ class PhoneActivity:Activity(){
             }
         }
     }
+    private var fieldStudy:FieldStudy?=null
+    private fun exportJson(code:Int,file:String){
+        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{
+            type="application/json";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,file)
+        },code)
+    }
     private fun laboratory(){
-        Lab.restore(this)
-        val box=section(root)
-        box.addText("Laboratorio cognitivo",18f,ink,true)
-        box.addText("Laboratorio 6 · Formatos de memoria",15f,ink,true)
-        box.addText("30 preguntas con citas, datos estructurados y relatos en tercera persona. Compara quién hizo qué con nombres y roles intercambiados. Usa datos ficticios y reemplaza el informe anterior.",13f,secondary)
-        val info=box.addText("",14f,accent)
-        val bar=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=Lab.total}
-        box.addView(bar,LinearLayout.LayoutParams(-1,dp(12)))
-        val action=box.addButton("Iniciar prueba",true){
-            if(Lab.running.get())LocalBrain.cancel()
-            else if(!LocalBrain.hasModel(this))noticeResult("Instala el modelo de chat")
-            else runCatching{startForegroundService(Intent(this,LabService::class.java))}
-                .onFailure{noticeResult(it.message?:"No se pudo iniciar")}
+        val s=LocalBrain.store(this)
+        val refreshers=mutableListOf<()->Unit>()
+        val seven=section(root)
+        seven.addText("Lab 7 · Lenguaje",18f,ink,true)
+        seven.addText("¿Sigue un ejemplo de estilo? Nueve respuestas a preguntas ficticias, primero sin ejemplos, luego con ellos y por último tras recargar el modelo.",14f,secondary)
+        seven.addText("Solo inferencia · El archivo .litertlm de la app no tiene un entrenador conectado. Esta prueba no modifica pesos ni usa tus mensajes.",13f,secondary)
+        val eight=section(root)
+        eight.addText("Lab 8 · Crecimiento",18f,ink,true)
+        eight.addText("El reto es reconocer la posición de la pantalla. Tomarás cuatro mediciones sobre una mesa. Cada modelo instalado recibe las dos primeras y propone una regla. Las otras dos se reservan para comprobarla.",14f,secondary)
+        eight.addText("Usa la pantalla hacia arriba, luego hacia abajo y repite. Si ambos aciertan se conserva la regla del modelo principal.",13f,secondary)
+        val inventory=eight.addText("",14f,accent)
+        eight.addButton("Explorar capacidades"){
+            val sm=getSystemService(android.hardware.SensorManager::class.java)
+            val groups=listOf("Hardware · sensores","Software · modelos y acciones","Habilidades verificadas")
+            AlertDialog.Builder(this).setTitle("Capacidades de este teléfono").setItems(groups.toTypedArray()){_,i->
+                val detail=when(i){
+                    0->sm.getSensorList(android.hardware.Sensor.TYPE_ALL).map{it.name}.distinct().sorted().joinToString("\n")
+                    1->LocalBrain.modelLabel(this)+"\nQwen · "+if(Qwen.ready(this))"instalado\n" else "ausente\n"
+                    else->Growth.decode(s.text("orientation_v1"))?.let{"Pantalla hacia arriba si "+it.sensor+" · "+"XYZ"[it.axis]+(if(it.sign>0)" > " else " < ")+it.threshold+" m/s²\nMargen mínimo de 2 m/s². Solo en reposo."}?:"Todavía no hay una regla verificada."
+                }
+                AlertDialog.Builder(this).setTitle(groups[i]).setMessage(detail.ifBlank{"Sin sensores disponibles"}+
+                    if(i==1)"Archivos propios · notas, carpetas y ayuda\nInterfaz · tamaño y posición\nMemoria · compromisos y descanso" else "").setPositiveButton("Cerrar",null).show()
+            }.show()
         }
-        val export=box.addButton("Exportar resultados a GitHub"){
-            LabShare.preview(this)
+        for((id,box) in listOf(7 to seven,8 to eight)){
+            val key="lab$id"
+            val result=box.addText("",14f,accent)
+            val action=box.addButton(if(id==7)"Evaluar lenguaje" else "Iniciar mediciones",true){
+                if(LocalBrain.isBusy()){
+                    if(LocalBrain.instinct=="Laboratorio"&&LocalBrain.phase==(if(id==7)"Lenguaje" else "Crecimiento"))LocalBrain.cancel()
+                    return@addButton
+                }
+                if(id==7){
+                    if(!LocalBrain.study(this,null,::noticeResult))noticeResult("Instala el modelo principal o espera a que esté libre.")
+                }else if(!LocalBrain.hasModel(this)&&!Qwen.ready(this))noticeResult("Instala al menos un modelo.")
+                else{
+                    fieldStudy=FieldStudy(this){samples->
+                        if(!LocalBrain.study(this,samples,::noticeResult))noticeResult("Modelo ocupado. Repite la prueba cuando termine.")
+                    }.also{it.start()}
+                }
+            }
+            val detail=box.addButton("Ver último resultado"){
+                val doc=runCatching{org.json.JSONObject(s.text(key))}.getOrNull()?:return@addButton
+                val arr=doc.getJSONArray("results")
+                val lines=(0 until arr.length()).map{i->
+                    val r=arr.getJSONObject(i)
+                    val item=if(r.optBoolean("error"))"Error · "+r.optString("detail")
+                        else if(id==7)listOf("Base","Ejemplos","Recarga")[i/3]+" · "+r.optString("question")+"\n"+r.optString("answer")
+                        else (if(r.optBoolean("qwen"))"Qwen" else "Principal")+" · "+r.optString("stage")+"\n"+r.getJSONArray("trace").join(" → ")
+                    item+"\n"+r.optLong("ms")+" ms · memoria del proceso "+r.optLong("pssKB")/1024+" MB"
+                }
+                AlertDialog.Builder(this).setTitle("Lab $id · Solo en este teléfono")
+                    .setMessage(lines.joinToString("\n\n").ifBlank{"Sin respuestas guardadas."}).setPositiveButton("Cerrar",null).show()
+            }
+            val github=box.addButton("Revisar resumen para GitHub"){
+                val report=runCatching{Growth.publicReport(org.json.JSONObject(s.text(key)))}.getOrNull()
+                if(report==null)noticeResult("Faltan resultados") else LabShare.preview(this,report)
+            }
+            val local=box.addButton("Guardar informe local"){exportJson(id+69,"Digi-lab$id.json")}
+            refreshers.add{
+                val busy=LocalBrain.isBusy()
+                val running=busy&&LocalBrain.instinct=="Laboratorio"&&LocalBrain.phase==(if(id==7)"Lenguaje" else "Crecimiento")
+                action.isEnabled=!busy||running
+                action.text=if(running)"Cancelar evaluación" else if(id==7)"Evaluar lenguaje" else "Iniciar mediciones"
+                action.alpha=if(action.isEnabled)1f else .45f
+                result.text=s.text(key+"_label","Aún sin evaluar")+(if(running)"\n"+LocalBrain.status else "")
+                for(b in listOf(detail,github,local)){
+                    b.isEnabled=!running&&s.text(key).isNotBlank()
+                    b.alpha=if(b.isEnabled)1f else .45f
+                }
+            }
         }
-        box.addText("Se comparte solo la prueba ficticia en una incidencia pública. Puedes revisar el contenido antes de enviarlo.",13f,secondary)
-        box.addButton("Configurar envío directo"){LabShare.configure(this)}
-        val local=box.addButton("Guardar JSON en el teléfono"){
-            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{
-                type="application/json";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"Digi-laboratorio.json")
-            },74)
+        val reuse=eight.addButton("Usar habilidad guardada"){
+            val rule=Growth.decode(s.text("orientation_v1"))?:return@addButton
+            fieldStudy=FieldStudy(this){samples->
+                val value=samples.getValue(rule.sensor).first()
+                val position=when(rule.decide(value)){true->"Hacia arriba";false->"Hacia abajo";null->"Posición incierta"}
+                AlertDialog.Builder(this).setTitle(position).setMessage("Regla guardada · "+rule.sensor+"\n"+value.text()+" m/s²").setPositiveButton("Cerrar",null).show()
+            }.also{it.start(rule.sensor)}
+        }
+        eight.addButton("Configurar envío a GitHub"){LabShare.configure(this)}
+        val preferences=seven.addText("",14f,accent)
+        seven.addText("Mantén pulsada una respuesta del chat para aprobarla o corregirla. Se guardan hasta 100 ejemplos personales. Nunca se adjuntan al informe público.",13f,secondary)
+        seven.addButton("Revisar preferencias"){
+            val rows=s.rows("preferences",100)
+            AlertDialog.Builder(this).setTitle("Preferencias privadas").setMessage(rows.joinToString("\n\n"){"Tú · "+it.optString("q")+"\nPreferida · "+it.optString("a")}.ifBlank{"Sin ejemplos."})
+                .setNegativeButton("Cerrar",null).setNeutralButton("Eliminar todas"){_,_->
+                    AlertDialog.Builder(this).setMessage("¿Eliminar todas las preferencias guardadas?").setNegativeButton("Cancelar",null)
+                        .setPositiveButton("Eliminar"){_,_->s.put("preferences","[]")}.show()
+                }.show()
+        }
+        seven.addButton("Exportar preferencias privadas"){
+            AlertDialog.Builder(this).setMessage("La copia contiene tus preguntas y respuestas completas en texto legible. Elige una ubicación privada.")
+                .setNegativeButton("Cancelar",null).setPositiveButton("Elegir ubicación"){_,_->exportJson(78,"preferencias-privadas.json")}.show()
         }
         labRefresh={
-            val running=Lab.running.get()
-            val ready=LocalBrain.hasModel(this)
-            val stop=running&&Lab.cancel
-            info.text=(if(stop)"Cancelando al terminar la respuesta" else Lab.label.ifBlank{if(ready)"Listo para iniciar" else "Instala el modelo de chat"})+"\n${Lab.count} / ${Lab.total}"
-            bar.max=Lab.total;bar.progress=Lab.count
-            action.text=if(running)"Cancelar evaluación" else "Iniciar prueba"
-            action.isEnabled=if(running)!stop else !LocalBrain.isBusy()
-            export.isEnabled=!running&&Lab.count>0&&Lab.file(this).exists()
-            local.isEnabled=export.isEnabled
-            for(item in listOf(action,local,export))item.alpha=if(item.isEnabled)1f else .45f
+            refreshers.forEach{it()}
+            preferences.text="Preferencias locales · "+s.rows("preferences",100).size
+            reuse.isEnabled=s.text("orientation_v1").isNotBlank()&&!LocalBrain.isBusy()
+            inventory.text=(if(LocalBrain.hasModel(this))"Principal disponible" else "Sin modelo principal")+
+                (if(Qwen.ready(this))" · Qwen disponible" else " · Sin Qwen")
         }
-        fold(box,Lab.running.get())
+        fold(seven);fold(eight,true)
     }
     private fun agentPanel(store:BrainStore){
         val hub=AgentHub(this,store)
@@ -663,16 +744,6 @@ class PhoneActivity:Activity(){
             setOnCheckedChangeListener{v,on->if(!LocalBrain.changeBackend(this@PhoneActivity,on)){v.setOnCheckedChangeListener(null);v.isChecked=!on;Toast.makeText(this@PhoneActivity,"Cerebro ocupado; vuelve a abrir esta pantalla",Toast.LENGTH_SHORT).show()}}}
         model.addView(gpu)
         model.addButton("Desactivar iniciativa y detener tarea"){LocalBrain.enable(this,false);render()}
-        val explorer=section(root)
-        explorer.addText("Herramientas · pruebas manuales",18f,ink,true)
-        explorerStatus=explorer.addText("",14f,secondary)
-        explorer.addText("Este ejercicio comprueba si el modelo puede completar dos acciones de lectura en orden. Si falla, el chat sigue funcionando.",13f,secondary)
-        explorer.addButton("Ver registro técnico de la última prueba"){
-            AlertDialog.Builder(this).setTitle("Intentos del modelo").setMessage(store.text("work","Sin pruebas registradas.")).setPositiveButton("Cerrar",null).show()
-        }
-        for(q in listOf(true,false))explorer.addButton(if(q)"Probar Qwen" else "Probar modelo principal"){
-            if(!LocalBrain.practice(this,q,::noticeResult))Toast.makeText(this,"Cerebro ocupado",Toast.LENGTH_SHORT).show()
-        }
         val instincts=section(root);instincts.addText("Instintos",18f,ink,true)
         val auto=Switch(this).apply{text="Iniciativa autónoma";setTextColor(ink);isChecked=store.flag("enabled");setOnCheckedChangeListener{_,on->LocalBrain.enable(this@PhoneActivity,on)}}
         instincts.addView(auto)
@@ -691,7 +762,7 @@ class PhoneActivity:Activity(){
         val soc=Switch(this).apply{text="Iniciativas sociales";setTextColor(ink);isChecked=store.flag("social");setOnCheckedChangeListener{_,on->LocalBrain.social(this@PhoneActivity,on)}}
         instincts.addView(soc)
         instincts.addText("Con el personaje visible y el chat instalado, Digi puede saludarte a partir del 80 % de necesidad social. Toca el saludo para responder. Si no respondes, espera al menos 90 minutos entre saludos.",13f,secondary)
-        instincts.addText("Exploración está en pausa al 50 %. Descanso aumenta con el tiempo, las conversaciones y la batería baja. Al dormir se guardan notas y se vacía el contexto activo.",13f,secondary)
+        instincts.addText("Crecimiento automático en pausa al 50 %. El laboratorio funciona a petición. Descanso aumenta con el tiempo, las conversaciones y la batería baja. Al dormir se guardan notas y se vacía el contexto activo.",13f,secondary)
         instincts.addButton("Ejecutar un ciclo de prueba"){
             val r=DeviceResources.read(this)
             if(!LocalBrain.tick(this,true,r.battery,r.charging,force=true))Toast.makeText(this,"Activa la iniciativa o espera a que termine el trabajo.",Toast.LENGTH_LONG).show()
@@ -726,24 +797,6 @@ class PhoneActivity:Activity(){
         brainInvite=social.addText("",14f,secondary)
         social.addButton("Aceptar y conversar"){if(LocalBrain.resolveInvitation(this,true)){go(1)}else Toast.makeText(this,"Sin iniciativa disponible o cerebro ocupado",Toast.LENGTH_SHORT).show()}
         social.addButton("Posponer"){if(LocalBrain.resolveInvitation(this,false))refreshBrain()}
-        val skill=section(root);skill.addText("Habilidades adquiridas",18f,ink,true)
-        skill.addText("Son ejercicios de listas de texto. El reto y las operaciones estaban definidos en la app. El modelo propuso los pasos y la app comprobó el resultado.",13f,secondary)
-        brainSkills=skill.addText("",13f,secondary)
-        paths=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
-        skill.addView(paths);recipeStamp=""
-        skill.addButton("Probar habilidad adquirida"){
-            val recipes=LocalBrain.store(this).recipes()
-            if(recipes.isEmpty()){Toast.makeText(this,"Aún no hay una habilidad validada",Toast.LENGTH_SHORT).show();return@addButton}
-            AlertDialog.Builder(this).setTitle("Elegir procedimiento").setItems(recipes.map{LabText.title(it.challenge)}.toTypedArray()){_,i->
-                val e=EditText(this).apply{hint="Elementos separados por comas"}
-                AlertDialog.Builder(this).setTitle(LabText.title(recipes[i].challenge)).setView(e).setNegativeButton("Cancelar",null)
-                    .setPositiveButton("Ejecutar"){_,_->val input=e.text.toString().take(1500).split(',').take(100).map{it.take(500)}
-                        val output=RecipeLab.apply(recipes[i].steps,input)
-                        LocalBrain.store(this).diary("Reutilización","${recipes[i].challenge}: ${input.size} entradas → ${output.size} resultados")
-                        AlertDialog.Builder(this).setTitle("Salida comprobable").setMessage(LabText.show(output)).setPositiveButton("Cerrar",null).show()
-                    }.show()
-            }.show()
-        }
         val diary=section(root);diary.addText("Diario y experiencias",18f,ink,true)
         brainDiary=diary.addText("",13f,secondary)
         diary.addButton("Ver pruebas técnicas anteriores"){
@@ -752,18 +805,22 @@ class PhoneActivity:Activity(){
             AlertDialog.Builder(this).setTitle("Historial de pruebas").setMessage(text).setPositiveButton("Cerrar",null).show()
         }
         fold(model,!LocalBrain.hasModel(this)||LocalBrain.downloading(this))
-        fold(explorer);fold(instincts);fold(learning);fold(style)
-        fold(social,store.text("invite").isNotBlank());fold(skill);fold(diary)
+        fold(instincts);fold(learning);fold(style)
+        fold(social,store.text("invite").isNotBlank());fold(diary)
         refreshBrain()
     }
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
-        if(requestCode in 74..75&&resultCode==RESULT_OK){
+        if(requestCode in 74..78&&resultCode==RESULT_OK){
             val dest=data?.data?:return
             Thread{
                 val result=runCatching{
                     requireNotNull(contentResolver.openOutputStream(dest,"wt")).use{stream->
                         if(requestCode==74)Lab.file(this).inputStream().use{it.copyTo(stream)}
+                        else if(requestCode in 76..78) {
+                            val key=when(requestCode){76->"lab7";77->"lab8";else->"preferences"}
+                            stream.write(LocalBrain.store(this).text(key,"[]").toByteArray())
+                        }
                         else stream.write(Social.snapshot(LocalBrain.store(this),LocalBrain.needs(this).social,true).toString(2).toByteArray())
                     }
                 }
@@ -814,7 +871,6 @@ class PhoneActivity:Activity(){
         labRefresh?.invoke()
         modelUpdates.forEach{it()}
         val s=LocalBrain.store(this)
-        explorerStatus.text=(if(Qwen.ready(this))"Qwen3 disponible" else "Qwen3 sin instalar")+"\n\n"+LabText.practice(s.text("work"))
         brainStatus.text=if(LocalBrain.hasModel(this)){
             val current=LocalBrain.modelLabel(this).substringBefore(" · ")
             "$current · "+(LocalBrain.modelSize(this)/1_000_000)+" MB\n"+if(LocalBrain.isBusy())LocalBrain.status else "Instalado para conversar sin conexión."
@@ -826,24 +882,6 @@ class PhoneActivity:Activity(){
             brainLearning.append("\nEstilo en pausa · "+count+" ejemplos guardados")
         }
         brainInvite.text=s.text("invite").ifBlank{"Sin invitación pendiente."}
-        val learned=s.recipes()
-        brainSkills.text=if(learned.isEmpty())"Sin procedimientos validados. Exploración en pausa." else "Procedimientos validados · "+learned.size
-        val stamp=learned.joinToString{it.id+it.steps.joinToString()}
-        if(recipeStamp!=stamp){
-            recipeStamp=stamp;paths.removeAllViews()
-            for(recipe in learned){
-                val node=section(paths)
-                node.addText(LabText.title(recipe.challenge),15f,ink,true)
-                val check=RecipeLab.verify(recipe)
-                val example=listOf(" B ","a","B","a","")
-                node.addText(LabText.purpose(recipe.challenge),14f,secondary)
-                if(check.accepted){
-                    val result=RecipeLab.apply(recipe.steps,example)
-                    node.addText("Entrada   "+LabText.show(example)+"\nSalida      "+LabText.show(result),13f,ink)
-                }
-                node.addText(""+check.passed+" de "+check.total+" pruebas superadas",13f,accent)
-            }
-        }
         brainDiary.text=LabText.events(s,20).joinToString("\n\n"){LabText.event(it)}.ifBlank{"Aún no hay experiencias registradas."}
     }
     private fun idName()=DigiMemory.identity(this).name

@@ -34,6 +34,13 @@ internal class BrainStore(context:Context,scope:String=StorageContract.COGNITION
         if(rows("diary",1).lastOrNull()?.optString("text")==cleaned)return
         append("diary",JSONObject().put("time",System.currentTimeMillis()).put("kind",kind).put("text",cleaned))
     }
+    fun saveOrientation(text:String)=p.edit().putString("orientation_v1",text).commit()
+    @Synchronized fun preference(q:String,a:String,original:String){
+        val list=rows("preferences",100).filterNot{it.optString("q")==q}.takeLast(99)
+        val item=JSONObject().put("q",q).put("a",a).put("original",original)
+            .put("source",if(a==original)"approved" else "corrected").put("time",System.currentTimeMillis())
+        put("preferences",JSONArray(list+item).toString())
+    }
     fun saveCommitments(data:JSONArray)=p.edit().putString("commitments",data.toString()).commit()
     @Synchronized fun visiblePair(question:String,name:String,answer:String){
         val visible=JSONArray(rows("chat",22))
