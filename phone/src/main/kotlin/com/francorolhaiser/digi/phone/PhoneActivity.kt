@@ -530,7 +530,7 @@ class PhoneActivity:Activity(){
         Lab.restore(this)
         val box=section(root)
         box.addText("Laboratorio cognitivo",18f,ink,true)
-        box.addText("Último laboratorio · 0.7.8",15f,ink,true)
+        box.addText("Laboratorio 6 · Formatos de memoria",15f,ink,true)
         box.addText("30 preguntas con citas, datos estructurados y relatos en tercera persona. Compara quién hizo qué con nombres y roles intercambiados. Usa datos ficticios y reemplaza el informe anterior.",13f,secondary)
         val info=box.addText("",14f,accent)
         val bar=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=Lab.total}
@@ -541,7 +541,12 @@ class PhoneActivity:Activity(){
             else runCatching{startForegroundService(Intent(this,LabService::class.java))}
                 .onFailure{noticeResult(it.message?:"No se pudo iniciar")}
         }
-        val export=box.addButton("Exportar resultados"){
+        val export=box.addButton("Exportar resultados a GitHub"){
+            LabShare.preview(this)
+        }
+        box.addText("Se comparte solo la prueba ficticia en una incidencia pública. Puedes revisar el contenido antes de enviarlo.",13f,secondary)
+        box.addButton("Configurar envío directo"){LabShare.configure(this)}
+        val local=box.addButton("Guardar JSON en el teléfono"){
             startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{
                 type="application/json";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"Digi-laboratorio.json")
             },74)
@@ -555,7 +560,8 @@ class PhoneActivity:Activity(){
             action.text=if(running)"Cancelar evaluación" else "Iniciar prueba"
             action.isEnabled=if(running)!stop else !LocalBrain.isBusy()
             export.isEnabled=!running&&Lab.count>0&&Lab.file(this).exists()
-            for(item in listOf(action,export))item.alpha=if(item.isEnabled)1f else .45f
+            local.isEnabled=export.isEnabled
+            for(item in listOf(action,local,export))item.alpha=if(item.isEnabled)1f else .45f
         }
         fold(box,Lab.running.get())
     }
@@ -565,8 +571,16 @@ class PhoneActivity:Activity(){
         box.addText("Acciones y memoria",18f,ink,true)
         box.addText("Prueba en el chat «agranda tu widget», «no me molestes durante dos horas» o «guarda nota radio: elegir antena».",14f,secondary)
         box.addButton("Guía de comandos"){
-            AlertDialog.Builder(this).setTitle("Conversar y actuar").setMessage(
-                "¿Qué necesitas? · ¿Dónde estás guardado? · ¿Qué hiciste mientras no estaba?\\n\\nMuévete a la izquierda · Hazte más pequeño y ve a dormir · Reanuda los saludos · Activa las señales\\n\\nCrea carpeta ideas\\nGuarda nota ideas/radio: elegir antena\\nAñade nota ideas/radio: comprar cable\\nLee nota ideas/radio\\nLista documentos\\nBusca nota antena\\nMueve nota ideas/radio a radio\\nBorra nota radio\\nDeshaz lo último").setPositiveButton("Cerrar",null).show()
+            val topics=arrayOf("Preguntar por su estado","Ajustar el widget","Guardar y consultar notas","Organizar y deshacer cambios")
+            val examples=listOf(
+                listOf("¿Qué necesitas?","¿Dónde estás guardado?","¿Qué hiciste mientras no estaba?"),
+                listOf("Muévete a la izquierda","Hazte más pequeño y ve a dormir","Reanuda los saludos","Activa las señales"),
+                listOf("Crea carpeta ideas","Guarda nota ideas/radio: elegir antena","Añade nota ideas/radio: comprar cable","Lee nota ideas/radio"),
+                listOf("Lista documentos","Busca nota antena","Mueve nota ideas/radio a radio","Borra nota radio","Deshaz lo último"))
+            AlertDialog.Builder(this).setTitle("Conversar y actuar").setItems(topics){_,i->
+                AlertDialog.Builder(this).setTitle(topics[i]).setMessage(examples[i].joinToString("\n\n"))
+                    .setPositiveButton("Cerrar",null).show()
+            }.setNegativeButton("Cerrar",null).show()
         }
         box.addButton("Historial de cambios"){
             AlertDialog.Builder(this).setTitle("Últimos 50 cambios").setMessage(hub.history().ifBlank{"Sin cambios registrados."}).setPositiveButton("Cerrar",null).show()
@@ -581,15 +595,38 @@ class PhoneActivity:Activity(){
         }
         fold(box)
         val social=section(root)
-        social.addText("Simulación social",18f,ink,true)
-        social.addText("Observación local · hasta 30 días y 1500 eventos. No cambia la frecuencia de los saludos.",13f,secondary)
-        social.addButton("Comparar con la barra actual"){
+        social.addText("Contacto y saludos",18f,ink,true)
+        social.addText("La barra sube con el tiempo sin contacto. Desde el 80 % puede invitarte a conversar. Hay al menos 90 minutos entre saludos.",14f,secondary)
+        social.addButton("¿Por qué me saluda o espera?"){
+            val now=System.currentTimeMillis()
+            val last=store.long("last_contact")
+            val pct=LocalBrain.needs(this).social
+            val next=maxOf(store.long("quiet_until"),store.long("invite_at")+90*Needs.MINUTE)
+            val device=DeviceResources.read(this)
+            val reason=when{
+                store.text("invite").isNotBlank()->"Ya tienes una invitación. Puedes responder desde Inicio."
+                LocalBrain.sleeping(this)->"Está descansando."
+                !store.flag("social")||!store.flag("enabled")->"Los saludos están desactivados. Puedes activarlos en Inicio."
+                !FloatingDigiService.running->"El widget está detenido. Pulsa Mostrar Digi en Inicio."
+                !LocalBrain.hasModel(this)->"Instala el modelo de conversación en Mente."
+                java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)<6->"Los saludos se pausan de medianoche a las 6."
+                (device.battery?:100)<=15&&device.charging!=true->"Espera a que cargues el teléfono."
+                next>now->"Los saludos están en pausa otros "+((next-now+59999)/60000)+" min como mínimo."
+                pct<80->"Todavía no ha llegado al 80 %."
+                else->"Puede saludarte en un próximo ciclo si la pantalla está encendida y está libre."
+            }
+            val contact=if(last>0)"Último contacto registrado hace "+((now-last).coerceAtLeast(0)/60000)+" min." else "Todavía no hay un contacto registrado."
+            AlertDialog.Builder(this).setTitle("Necesidad de contacto · $pct %")
+                .setMessage("$contact\n\n$reason\n\nPuedes abrir el chat en cualquier momento.")
+                .setPositiveButton("Cerrar",null).show()
+        }
+        social.addButton("Ver simulación experimental"){
             val r=Social.snapshot(store,LocalBrain.needs(this).social)
-            fun pct(k:String)=(100*r.getDouble(k)).toInt().toString()+" %"
-            AlertDialog.Builder(this).setTitle("Necesidad de contacto").setMessage(
-                "Actual · "+r.optInt("actualPercent")+" %\\nSimulada · "+pct("S")+"\\nRespuesta estimada · "+pct("Q")+"\\nIniciativa simulada · "+pct("P")+
-                "\\n\\nSesiones espontáneas cerradas · "+r.optInt("sessions")+"\\nIntervalo de referencia · "+r.getDouble("Tminutes").toInt()+" min\\nInteracciones de referencia · "+r.getDouble("N")+
-                "\\n\\nValores iniciales hasta reunir tres muestras.").setPositiveButton("Cerrar",null).show()
+            val n=r.optInt("sessions")
+            val simulated=(100*r.getDouble("S")).toInt()
+            AlertDialog.Builder(this).setTitle("Simulación sin efecto en los saludos")
+                .setMessage("Barra real: "+r.optInt("actualPercent")+" %\nEstimación experimental: $simulated %\n\nConversaciones iniciadas por ti y finalizadas: $n en los últimos 30 días.\n\nLa estimación usa la frecuencia y el número de interacciones. Con menos de tres muestras válidas por medida se usan valores iniciales.")
+                .setPositiveButton("Cerrar",null).show()
         }
         social.addButton("Exportar observaciones y rendimiento"){
             startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{
@@ -605,16 +642,20 @@ class PhoneActivity:Activity(){
         library()
         val model=section(root);model.addText("Cerebro local",21f,ink,true)
         brainStatus=model.addText("",14f,secondary)
-        model.addButton("Importar modelo .litertlm"){if(LocalBrain.isBusy()){Toast.makeText(this,"Cerebro ocupado",Toast.LENGTH_SHORT).show();return@addButton}
+        model.addText("Si ya descargaste Gemma, no necesitas importar nada. Usa esta opción solo para cambiar el modelo de chat por un archivo compatible .litertlm de tu teléfono.",13f,secondary)
+        model.addButton("Elegir otro modelo desde el teléfono"){if(LocalBrain.isBusy()){Toast.makeText(this,"Cerebro ocupado",Toast.LENGTH_SHORT).show();return@addButton}
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE)},62)}
         val gpu=Switch(this).apply{text="Usar GPU (experimental)";setTextColor(ink);isChecked=store.flag("gpu")
             setOnCheckedChangeListener{v,on->if(!LocalBrain.changeBackend(this@PhoneActivity,on)){v.setOnCheckedChangeListener(null);v.isChecked=!on;Toast.makeText(this@PhoneActivity,"Cerebro ocupado; vuelve a abrir esta pantalla",Toast.LENGTH_SHORT).show()}}}
         model.addView(gpu)
-        model.addButton("Detener procesamiento cognitivo"){LocalBrain.enable(this,false);render()}
+        model.addButton("Desactivar iniciativa y detener tarea"){LocalBrain.enable(this,false);render()}
         val explorer=section(root)
         explorer.addText("Herramientas · pruebas manuales",18f,ink,true)
         explorerStatus=explorer.addText("",14f,secondary)
-        explorer.addText("Cada prueba pide dos acciones de lectura en orden. Ambos modelos recorren los mismos cuatro objetivos. El diario guarda los resultados.",13f,secondary)
+        explorer.addText("Este ejercicio comprueba si el modelo puede completar dos acciones de lectura en orden. Si falla, el chat sigue funcionando.",13f,secondary)
+        explorer.addButton("Ver registro técnico de la última prueba"){
+            AlertDialog.Builder(this).setTitle("Intentos del modelo").setMessage(store.text("work","Sin pruebas registradas.")).setPositiveButton("Cerrar",null).show()
+        }
         for(q in listOf(true,false))explorer.addButton(if(q)"Probar Qwen" else "Probar modelo principal"){
             if(!LocalBrain.practice(this,q,::noticeResult))Toast.makeText(this,"Cerebro ocupado",Toast.LENGTH_SHORT).show()
         }
@@ -673,24 +714,30 @@ class PhoneActivity:Activity(){
         social.addButton("Aceptar y conversar"){if(LocalBrain.resolveInvitation(this,true)){go(1)}else Toast.makeText(this,"Sin iniciativa disponible o cerebro ocupado",Toast.LENGTH_SHORT).show()}
         social.addButton("Posponer"){if(LocalBrain.resolveInvitation(this,false))refreshBrain()}
         val skill=section(root);skill.addText("Habilidades adquiridas",18f,ink,true)
+        skill.addText("Son ejercicios de listas de texto. El reto y las operaciones estaban definidos en la app. El modelo propuso los pasos y la app comprobó el resultado.",13f,secondary)
         brainSkills=skill.addText("",13f,secondary)
         paths=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         skill.addView(paths);recipeStamp=""
         skill.addButton("Probar habilidad adquirida"){
             val recipes=LocalBrain.store(this).recipes()
             if(recipes.isEmpty()){Toast.makeText(this,"Aún no hay una habilidad validada",Toast.LENGTH_SHORT).show();return@addButton}
-            AlertDialog.Builder(this).setTitle("Elegir procedimiento").setItems(recipes.map{it.id}.toTypedArray()){_,i->
+            AlertDialog.Builder(this).setTitle("Elegir procedimiento").setItems(recipes.map{LabText.title(it.challenge)}.toTypedArray()){_,i->
                 val e=EditText(this).apply{hint="Elementos separados por comas"}
-                AlertDialog.Builder(this).setTitle("Probar receta").setView(e).setNegativeButton("Cancelar",null)
+                AlertDialog.Builder(this).setTitle(LabText.title(recipes[i].challenge)).setView(e).setNegativeButton("Cancelar",null)
                     .setPositiveButton("Ejecutar"){_,_->val input=e.text.toString().take(1500).split(',').take(100).map{it.take(500)}
                         val output=RecipeLab.apply(recipes[i].steps,input)
                         LocalBrain.store(this).diary("Reutilización","${recipes[i].challenge}: ${input.size} entradas → ${output.size} resultados")
-                        AlertDialog.Builder(this).setTitle("Salida comprobable").setMessage(output.joinToString(", ")).setPositiveButton("Cerrar",null).show()
+                        AlertDialog.Builder(this).setTitle("Salida comprobable").setMessage(LabText.show(output)).setPositiveButton("Cerrar",null).show()
                     }.show()
             }.show()
         }
         val diary=section(root);diary.addText("Diario y experiencias",18f,ink,true)
         brainDiary=diary.addText("",13f,secondary)
+        diary.addButton("Ver pruebas técnicas anteriores"){
+            val history=store.rows("diary").asReversed().filter{LabText.technical(it)}.take(12)
+            val text=history.joinToString("\n\n"){LabText.test(it)}.ifBlank{"Sin ensayos anteriores."}
+            AlertDialog.Builder(this).setTitle("Historial de pruebas").setMessage(text).setPositiveButton("Cerrar",null).show()
+        }
         fold(model,!LocalBrain.hasModel(this)||LocalBrain.downloading(this))
         fold(explorer);fold(instincts);fold(learning);fold(style)
         fold(social,store.text("invite").isNotBlank());fold(skill);fold(diary)
@@ -754,10 +801,11 @@ class PhoneActivity:Activity(){
         labRefresh?.invoke()
         modelUpdates.forEach{it()}
         val s=LocalBrain.store(this)
-        explorerStatus.text=(if(Qwen.ready(this))"Qwen3 · archivo verificado" else LocalBrain.qStatus.ifBlank{Qwen.message(this).ifBlank{"Qwen3 no instalado"}})+"\n\nMemoria de trabajo\n"+s.text("work","Sin pruebas registradas")
-        brainStatus.text=listOf(if(LocalBrain.hasModel(this))"Modelo: "+s.text("model_name","Importado")+" · "+(LocalBrain.modelSize(this)/1_000_000)+" MB" else "Sin modelo instalado",
-            LocalBrain.status,LocalBrain.progress,LocalBrain.downloadStatus,"Instinto: "+LocalBrain.instinct+" · "+LocalBrain.phase,
-            "Intentos del objetivo: "+s.number("attempts")+" · Habilidades/mejoras validadas: "+s.number("unlocks")).filter{it.isNotBlank()}.joinToString("\n")
+        explorerStatus.text=(if(Qwen.ready(this))"Qwen3 disponible" else "Qwen3 sin instalar")+"\n\n"+LabText.practice(s.text("work"))
+        brainStatus.text=if(LocalBrain.hasModel(this)){
+            val current=LocalBrain.modelLabel(this).substringBefore(" · ")
+            "$current · "+(LocalBrain.modelSize(this)/1_000_000)+" MB\n"+if(LocalBrain.isBusy())LocalBrain.status else "Instalado para conversar sin conexión."
+        }else LocalBrain.downloadStatus.ifBlank{"Descarga Gemma en Biblioteca de modelos para iniciar el chat."}
         if(::brainLearning.isInitialized)brainLearning.text=(if(TrainWeights.ready(this))"Pesos verificados" else LocalBrain.trainStatus.ifBlank{TrainWeights.message(this).ifBlank{"Faltan pesos"}})+"\nQwen LoRA · revisión "+AndroidLearning.version(s)+" · Experiencias verificadas: "+AndroidLearning.samples(s).size+
             "\n"+s.text("q_status","Aún no entrenado")
         if(::brainLearning.isInitialized){
@@ -772,14 +820,18 @@ class PhoneActivity:Activity(){
             recipeStamp=stamp;paths.removeAllViews()
             for(recipe in learned){
                 val node=section(paths)
-                node.addText(recipe.challenge,15f,ink,true)
+                node.addText(LabText.title(recipe.challenge),15f,ink,true)
                 val check=RecipeLab.verify(recipe)
-                node.addText("${check.passed} de ${check.total} pruebas superadas",13f,accent)
-                recipe.steps.forEachIndexed{i,step->node.addText("${i+1}   ·   $step",13f,secondary)}
-                fold(node)
+                val example=listOf(" B ","a","B","a","")
+                node.addText(LabText.purpose(recipe.challenge),14f,secondary)
+                if(check.accepted){
+                    val result=RecipeLab.apply(recipe.steps,example)
+                    node.addText("Entrada   "+LabText.show(example)+"\nSalida      "+LabText.show(result),13f,ink)
+                }
+                node.addText(""+check.passed+" de "+check.total+" pruebas superadas",13f,accent)
             }
         }
-        brainDiary.text=s.rows("diary",20).asReversed().joinToString("\n\n"){it.optString("kind")+" · "+it.optString("text")}.ifBlank{"Aún no hay experiencias registradas."}
+        brainDiary.text=LabText.events(s,20).joinToString("\n\n"){LabText.event(it)}.ifBlank{"Aún no hay experiencias registradas."}
     }
     private fun idName()=DigiMemory.identity(this).name
     private fun diagnostic(){
@@ -911,13 +963,13 @@ class PhoneActivity:Activity(){
                     !has->with(LibraryModels){if(ModelDownload.running(this@PhoneActivity))"Gemma · "+TransferRules.percent(ModelDownload.bytes(this@PhoneActivity),ModelDownload.size)+" % · "+ModelDownload.state(this@PhoneActivity) else LocalBrain.downloadStatus.ifBlank{"Instala el modelo local para conversar."}}
                     invite.isNotBlank()->invite
                     asleep->"Puedes despertarlo o enviarle un mensaje."
-                    else->brain.rows("diary",1).lastOrNull()?.optString("text")?.take(100)?:"Toca el paisaje para conversar."
+                    else->LabText.events(brain,1).firstOrNull()?.let{LabText.event(it).take(100)}?:"Toca el paisaje para conversar."
                 }
                 contextAction.text=when{!has->"Configurar modelo";invite.isNotBlank()->"Aceptar y conversar";else->"Abrir chat"}
                 petAction.text=if(active)"Detener Digi" else "Mostrar Digi"
                 sleepAction.text=if(asleep)"Despertar" else "Dormir"
-                recent.text=brain.rows("diary",3).asReversed().joinToString("\n\n"){row->
-                    DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(row.optLong("time")))+"   ·   "+row.optString("kind")+"\n"+row.optString("text").let{if(it.length>140)it.take(137)+"…" else it}
+                recent.text=LabText.events(brain,3).joinToString("\n\n"){row->
+                    DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(row.optLong("time")))+"   ·   "+LabText.event(row)
                 }.ifBlank{"Aquí aparecerán sus exploraciones, descansos y aprendizajes."}
                 selfView.text=com.francorolhaiser.digi.phone.brain.CapabilityCatalog.describe(this,brain)
                 memoriesView.text="Usuario: "+brain.text("user_name").ifBlank{"Sin nombre registrado"}+"\nPendientes: "+brain.rows("memory_pending",128).size+" · Consolidados: "+brain.rows("autobiography",256).size+"\n\n"+

@@ -6,7 +6,7 @@ import org.json.*
 import java.io.File
 
 internal object Trials {
-    const val version="0.7.8"
+    const val version="0.7.9"
     const val total=30
     private data class Case(val question:String,val owner:String,val attribute:String,val value:String,val quote:String,val story:String)
     private fun cases(me:String,user:String,flip:Boolean):List<Case>{
