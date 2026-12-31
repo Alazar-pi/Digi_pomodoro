@@ -1,17 +1,14 @@
 package com.francorolhaiser.digi.phone
 
-import android.app.Activity
 import com.francorolhaiser.digi.phone.memory.DigiMemory
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.speech.RecognizerIntent
 import android.view.*
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
@@ -31,9 +28,7 @@ internal class FloatingChat(private val c:Context,private val wm:WindowManager){
     private var checkAt=0L
     private var draft=""
     private var pending=false
-    private var listening=false
     private var last=0L
-    private var generation=0
     val open get()=panel!=null
     private fun dp(n:Int)=(n*c.resources.displayMetrics.density+.5f).toInt()
     private fun shape(fill:Int,r:Int)=GradientDrawable().apply{setColor(fill);cornerRadius=dp(r).toFloat();setStroke(dp(1),0xff39444c.toInt())}
@@ -69,7 +64,7 @@ internal class FloatingChat(private val c:Context,private val wm:WindowManager){
             state==Signal.SETUP&&row==null->"Abre Mente para instalar mi modelo local."
             busy->LocalBrain.status
             row?.optString("role")=="Tú"->"Tu mensaje está en el historial."
-            else->row?.optString("text")?:"¡Hola! Puedes escribirme o dictar un mensaje."
+            else->row?.optString("text")?:"¡Hola! ¿De qué quieres hablar?"
         })
     }
     fun show(x:Int,y:Int,pet:Int){
@@ -104,12 +99,11 @@ internal class FloatingChat(private val c:Context,private val wm:WindowManager){
                 override fun afterTextChanged(s:android.text.Editable?){}
             })
         }
-        input=edit;root.addView(edit,LinearLayout.LayoutParams(-1,-2))
-        val controls=LinearLayout(c)
-        controls.addView(button("Micrófono"){voice()},LinearLayout.LayoutParams(0,-2,1f))
+        input=edit
+        val controls=LinearLayout(c).apply{gravity=Gravity.CENTER_VERTICAL}
+        controls.addView(edit,LinearLayout.LayoutParams(0,-2,1f))
         val submit=button("Enviar"){submit()}.apply{isEnabled=!pending;background=shape(0xff79e2b3.toInt(),14);setTextColor(0xff081611.toInt())}
-        send=submit;controls.addView(submit,LinearLayout.LayoutParams(0,-2,1f).apply{leftMargin=dp(6)});root.addView(controls,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5)})
-        root.addView(label("Voz: usa el reconocimiento del teléfono (puede requerir Internet).",11f))
+        send=submit;controls.addView(submit,LinearLayout.LayoutParams(dp(72),-2).apply{leftMargin=dp(6)});root.addView(controls,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5)})
         snapshot="";refresh()
         val above=y+pet/2>bounds.centerY()
         // Tail points toward the sprite, while the bubble remains inside the display.
@@ -150,7 +144,7 @@ internal class FloatingChat(private val c:Context,private val wm:WindowManager){
                 wrapper.alpha=0f;wrapper.translationY=dp(if(above)6 else -6).toFloat()
                 wrapper.animate().alpha(1f).translationY(0f).setDuration(150).start()
             }
-            wrapper.requestFocus();last=SystemClock.elapsedRealtime();generation++}
+            wrapper.requestFocus();last=SystemClock.elapsedRealtime()}
         catch(e:Exception){input=null;response=null;send=null;scroll=null}
     }
     private var writeId=0
@@ -192,51 +186,14 @@ internal class FloatingChat(private val c:Context,private val wm:WindowManager){
         panel?.requestFocus()
         input?.let{c.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(it.windowToken,0)}
     }
-    private fun voice(){
-        if(listening)return
-        val token=generation;listening=true
-        VoiceInputActivity.callback={result->
-            h.post{
-                listening=false;last=SystemClock.elapsedRealtime()
-                if(token==generation&&open){panel?.visibility=View.VISIBLE
-                    if(result!=null){input?.apply{if(length()>0)append(" ");append(result);setSelection(length())}}
-                    else setResponse("No se recibió voz. Puedes usar el teclado.")
-                }
-            }
-        }
-        try{panel?.visibility=View.GONE;c.startActivity(Intent(c,VoiceInputActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}
-        catch(e:Exception){VoiceInputActivity.callback?.invoke(null);VoiceInputActivity.callback=null}
-    }
     fun expire(){
         if(open&&SystemClock.elapsedRealtime()>=checkAt){checkAt=SystemClock.elapsedRealtime()+550;refresh()}
-        if(open&&!pending&&!listening&&draft.isBlank()&&SystemClock.elapsedRealtime()-last>60_000)close()}
+        if(open&&!pending&&draft.isBlank()&&SystemClock.elapsedRealtime()-last>60_000)close()}
     fun close(){
         if(!open)return
-        generation++;listening=false;VoiceInputActivity.callback=null
         input?.let{c.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(it.windowToken,0)}
         runCatching{wm.removeViewImmediate(panel)}
         heading=null;inviteRow=null;panel=null;input=null;response=null;scroll=null;send=null
     }
-}
-
-/** Only direct mic-button actions open the system speech recognizer. */
-class VoiceInputActivity:Activity(){
-    companion object{@Volatile internal var callback:((String?)->Unit)?=null}
-    override fun onCreate(state:Bundle?){
-        super.onCreate(state)
-        if(state==null)try{
-            val i=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true)
-                putExtra(RecognizerIntent.EXTRA_PROMPT,"Habla con Digi")
-            }
-            startActivityForResult(i,700)
-        }catch(e:Exception){complete(null)}
-    }
-    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
-        super.onActivityResult(requestCode,resultCode,data)
-        if(requestCode==700)complete(if(resultCode==RESULT_OK)data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() else null)
-    }
-    private fun complete(value:String?){val cb=callback;callback=null;cb?.invoke(value);finish()}
 }
 

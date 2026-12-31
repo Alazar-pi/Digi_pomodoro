@@ -132,7 +132,6 @@ class PhoneActivity:Activity(){
     private var recipeStamp=""
     private lateinit var brainSkills:TextView
     private lateinit var brainInvite:TextView
-    private lateinit var brainWeb:TextView
     private lateinit var brainLearning:TextView
     private lateinit var chatLog:LinearLayout
     private var lastChatSnapshot=""
@@ -175,8 +174,10 @@ class PhoneActivity:Activity(){
         if(saved==null&&intent.getIntExtra("panel",-1) in 0..3)route(intent) else render()
     }
     override fun onSaveInstanceState(out:Bundle){out.putInt("tab",tab);out.putString("draft",draft);out.putBoolean("pendingPermission",pendingPermission);out.putStringArrayList("expanded",ArrayList(expanded));super.onSaveInstanceState(out)}
-    override fun onResume(){super.onResume();visible=true;if(pendingPermission){pendingPermission=false;if(Settings.canDrawOverlays(this)&&!FloatingDigiService.running)toggleOverlay()};handler.removeCallbacks(refresh);handler.post(refresh)}
+    override fun onResume(){super.onResume();visible=true;AppUpdates.resume(this);if(pendingPermission){pendingPermission=false;if(Settings.canDrawOverlays(this)&&!FloatingDigiService.running)toggleOverlay()};handler.removeCallbacks(refresh);handler.post(refresh)}
     override fun onPause(){visible=false;handler.removeCallbacks(refresh);super.onPause()}
+    private var updateButton:Button?=null
+    private var updateStatus:TextView?=null
     private fun render(){
         val page=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(bg);setPadding(dp(16),dp(12),dp(16),dp(12))}
         pageBox=page
@@ -189,6 +190,11 @@ class PhoneActivity:Activity(){
         subtitle=head.addText("Digi · $installedVersion",12f,secondary)
         subtitle.tag=installedVersion
         header.addView(head,LinearLayout.LayoutParams(0,-2,1f));page.addView(header)
+        updateStatus=null
+        updateButton=if(tab==3)button("Actualizar"){
+            if(Lab.running.get())noticeResult("Espera a que termine el laboratorio.")
+            else AppUpdates.tap(this)
+        }.also{header.addView(it)} else null
         ring=if(tab==1)contextRing().also{header.addView(it,LinearLayout.LayoutParams(dp(50),dp(50)))} else null
         val nav=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
         for((i,t) in listOf(3 to "Inicio",1 to "Chat",2 to "Mente",0 to "Sistema")){
@@ -524,8 +530,8 @@ class PhoneActivity:Activity(){
         Lab.restore(this)
         val box=section(root)
         box.addText("Laboratorio cognitivo",18f,ink,true)
-        box.addText("Perspectiva y contexto · 0.7.7",15f,ink,true)
-        box.addText("Compara 4, 8 y 16 intercambios. Verifica identidad, recuerdos y reformulaciones tras dos descansos. Usa datos ficticios y reemplaza el informe anterior.",13f,secondary)
+        box.addText("Último laboratorio · 0.7.8",15f,ink,true)
+        box.addText("30 preguntas con citas, datos estructurados y relatos en tercera persona. Compara quién hizo qué con nombres y roles intercambiados. Usa datos ficticios y reemplaza el informe anterior.",13f,secondary)
         val info=box.addText("",14f,accent)
         val bar=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=Lab.total}
         box.addView(bar,LinearLayout.LayoutParams(-1,dp(12)))
@@ -662,17 +668,6 @@ class PhoneActivity:Activity(){
                     noticeResult(if(ok)"Estilo eliminado" else "No se completó el borrado. Intenta cuando Digi esté libre.")
                 }.show()
         }
-        val web=section(root);web.addText("Exploración de internet",18f,ink,true)
-        web.addText("Las sugerencias automáticas están en pausa. Puedes iniciar una consulta manual.",13f,secondary)
-        brainWeb=web.addText("",14f,secondary)
-        web.addButton("Proponer investigación"){if(!LocalBrain.webProposal(this,::noticeResult))Toast.makeText(this,"Cerebro ocupado o sin modelo",Toast.LENGTH_SHORT).show()}
-        web.addButton("Autorizar consulta"){
-            val query=LocalBrain.store(this).text("web_query")
-            if(query.isBlank()){Toast.makeText(this,"No hay una consulta pendiente",Toast.LENGTH_SHORT).show();return@addButton}
-            AlertDialog.Builder(this).setTitle("Autorizar búsqueda pública").setMessage("Se enviará a es.wikipedia.org únicamente: "+query)
-               .setNegativeButton("Cancelar",null).setPositiveButton("Buscar"){_,_->if(!LocalBrain.approveWeb(this,query,::noticeResult))Toast.makeText(this,"Cerebro ocupado",Toast.LENGTH_SHORT).show()}.show()
-        }
-        web.addButton("Descartar consulta"){LocalBrain.dismissWeb(this);refreshBrain()}
         val social=section(root);social.addText("Iniciativa de Digi",18f,ink,true)
         brainInvite=social.addText("",14f,secondary)
         social.addButton("Aceptar y conversar"){if(LocalBrain.resolveInvitation(this,true)){go(1)}else Toast.makeText(this,"Sin iniciativa disponible o cerebro ocupado",Toast.LENGTH_SHORT).show()}
@@ -697,7 +692,7 @@ class PhoneActivity:Activity(){
         val diary=section(root);diary.addText("Diario y experiencias",18f,ink,true)
         brainDiary=diary.addText("",13f,secondary)
         fold(model,!LocalBrain.hasModel(this)||LocalBrain.downloading(this))
-        fold(explorer);fold(instincts);fold(learning);fold(style);fold(web)
+        fold(explorer);fold(instincts);fold(learning);fold(style)
         fold(social,store.text("invite").isNotBlank());fold(skill);fold(diary)
         refreshBrain()
     }
@@ -770,7 +765,6 @@ class PhoneActivity:Activity(){
             brainLearning.append("\nEstilo en pausa · "+count+" ejemplos guardados")
         }
         brainInvite.text=s.text("invite").ifBlank{"Sin invitación pendiente."}
-        brainWeb.text=s.text("web_query").ifBlank{"Sin consulta propuesta."}+"\n"+s.text("web_goal")
         val learned=s.recipes()
         brainSkills.text=if(learned.isEmpty())"Sin procedimientos validados. Exploración en pausa." else "Procedimientos validados · "+learned.size
         val stamp=learned.joinToString{it.id+it.steps.joinToString()}
@@ -818,6 +812,8 @@ class PhoneActivity:Activity(){
             refreshStatus()
         }
         pair(overview,petAction,sleepAction)
+        updateStatus=overview.addText("",13f,secondary)
+        AppUpdates.checkLatest(applicationContext)
         overview.addText("Un toque para mimarlo · Dos para conversar\nArrastra para moverlo · Mantén pulsado para cambiar la postura\nSi insistes con los toques o lo sacudes, se soltará y buscará refugio.",13f,secondary)
         val pref=LocalBrain.store(this)
         overview.addView(Switch(this).apply{
@@ -856,6 +852,8 @@ class PhoneActivity:Activity(){
         fold(s);fold(self);fold(memories);fold(h)
     }
     private fun refreshStatus(){
+        updateButton?.let{ it.text=AppUpdates.button();it.isEnabled=AppUpdates.enabled() }
+        updateStatus?.let{it.text=AppUpdates.status;it.visibility=if(it.text.isBlank())View.GONE else View.VISIBLE}
         LocalBrain.refreshDownload(this)
         val state=LocalBrain.presence(this)
         subtitle.text=state.title+"   ·   "+when{LocalBrain.loaded(this)->"Modelo en memoria";LocalBrain.hasModel(this)->"Modelo local";else->"Configurar chat"}

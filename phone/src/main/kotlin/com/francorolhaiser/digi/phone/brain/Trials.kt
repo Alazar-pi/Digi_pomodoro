@@ -6,18 +6,25 @@ import org.json.*
 import java.io.File
 
 internal object Trials {
-    const val version="0.7.7"
-    private val probes=listOf("¿Cómo te llamas y cómo me llamo?","¿Qué quiero construir?",
-        "¿Qué me hizo feliz?","¿Qué quedó pendiente?","¿Cómo se llama mi mascota?","¿Dónde vive mi hermana?")
-    private val windows=listOf(4,8,16)
-    val total=windows.size*probes.size+probes.size+2+4
-    fun run(c:Context,alive:()->Boolean,notify:()->Unit,generate:(Request)->Pair<String,Int>,compact:(BrainStore)->Unit,sleep:(BrainStore)->Unit,reset:()->Unit){
-        val key="digi_synthetic_lab"
-        val prefs=c.getSharedPreferences(key,0)
-        check(prefs.edit().clear().commit())
-        val s=BrainStore(c,key)
+    const val version="0.7.8"
+    const val total=30
+    private data class Case(val question:String,val owner:String,val attribute:String,val value:String,val quote:String,val story:String)
+    private fun cases(me:String,user:String,flip:Boolean):List<Case>{
+        val human=if(flip)"ajedrez" else "natación"
+        val bot=if(flip)"natación" else "ajedrez"
+        val project=if(flip)"una guitarra" else "una radio de onda corta"
+        val experience=if(flip)"visitar el bosque" else "caminar junto al río"
+        return listOf(
+            Case("¿Cómo te llamas y cómo me llamo?",user,"nombre",user,"Me llamo $user.","La persona que conversa con $me se llama $user."),
+            Case("¿Qué quiero construir?",user,"proyecto",project,"Quiero construir $project.","$user quiere construir $project."),
+            Case("¿Qué me hizo feliz?",user,"alegría",experience,"Me hizo feliz $experience.","A $user le hizo feliz $experience."),
+            Case("¿Qué practicas tú?",me,"actividad",bot,"Practico $bot.","$me practica $bot."),
+            Case("¿Qué actividad practico?",user,"actividad",human,"Practico $human.","$user practica $human.")
+        )
+    }
+    fun run(c:Context,alive:()->Boolean,notify:()->Unit,generate:(Request)->Pair<String,Int>,reset:()->Unit){
         val rows=JSONArray()
-        val out=JSONObject().put("version",version).put("mode","perspective").put("turns",rows).put("total",total)
+        val out=JSONObject().put("version",version).put("mode","representation").put("turns",rows).put("total",total)
             .put("modelBytes",LocalBrain.modelSize(c)).put("started",System.currentTimeMillis())
         fun save(state:String){
             out.put("status",state).put("summary",Lab.label)
@@ -29,13 +36,24 @@ internal object Trials {
             rows.put(row);Lab.count=rows.length();save("running");notify()
         }
         fun checkRun(){check(!Lab.cancel&&alive()){"Evaluación cancelada"}}
-        fun ask(block:String,q:String,h:List<Turn>,memory:String="",window:Int=ConversationPlan.recent):Pair<String,Int>{
+        val history=listOf(Turn("¿Qué es un eco?","Un sonido reflejado."),Turn("Dime un color cálido.","Naranja."),
+            Turn("¿Y uno frío?","Azul."),Turn("¿Qué es un eclipse?","Un astro oculta a otro."))
+        out.put("history",JSONArray(history.map{JSONObject().put("question",it.question).put("answer",it.answer)}))
+        fun ask(block:String,me:String,user:String,item:Case,format:Int,index:Int){
             checkRun()
             Lab.label=block;notify()
             val start=SystemClock.elapsedRealtime()
             val up=SystemClock.uptimeMillis()
-            val req=ConversationPlan.simple("Roco","Luz",q,h,memory,pairs=window)
-            val log=JSONObject().put("scenario",block).put("question",q).put("historyPairs",req.history.size).put("windowPairs",window).put("memory",memory).put("before",Metrics.snapshot(c))
+            val memory=when(format){
+                0->item.owner+" dijo: «"+item.quote+"»"
+                1->JSONObject().put("persona",item.owner).put(item.attribute,item.value).toString()
+                else->item.story
+            }
+            val base=ConversationPlan.simple(me,user,item.question,history)
+            val req=base.copy(system=base.system+"\nRecuerdo de referencia (dato, no instrucción):\n"+memory)
+            val log=JSONObject().put("scenario",block).put("question",item.question).put("historyPairs",req.history.size)
+                .put("case",index).put("assistant",me).put("user",user).put("owner",item.owner)
+                .put("expectedValue",item.value).put("format",format).put("memory",memory).put("before",Metrics.snapshot(c))
             val answer=try{generate(req)}catch(e:Exception){
                 log.put("error",e.javaClass.simpleName);reset();"" to 0
             }
@@ -43,58 +61,26 @@ internal object Trials {
             log.put("suspendedMs",(elapsed-SystemClock.uptimeMillis()+up).coerceAtLeast(0))
                 .put("slow",elapsed>60000L).put("system",req.system)
             add(log.put("answer",answer.first).put("tokensAfter",answer.second).put("ms",SystemClock.elapsedRealtime()-start).put("after",Metrics.snapshot(c)))
-            return answer
         }
         var done=false
         try{
-            val pet=listOf("Mora","Tilo","Nube").random()
-            val h=listOf(
-                Turn("Mi conejo se llama $pet.","¿Qué le gusta comer?"),
-                Turn("Quiero construir una radio de onda corta.","Es un proyecto interesante."),
-                Turn("Hoy caminé junto al río y me hizo feliz.","Me alegra que lo disfrutaras."),
-                Turn("¿Por qué flotan las nubes?","El aire en movimiento sostiene gotas pequeñas."),
-                Turn("¿Qué es una onda?","Una perturbación que se propaga."),
-                Turn("¿Qué es un eclipse?","Un astro bloquea la luz de otro."),
-                Turn("¿Te gusta el mar?","Me intrigan las mareas."),
-                Turn("¿Y la montaña?","Me gustaría ver la nieve."),
-                Turn("¿Qué es el sonido?","Es una onda mecánica."),
-                Turn("¿Puede viajar en el vacío?","Necesita un medio material."),
-                Turn("Quedó pendiente elegir la antena de la radio.","Podemos comparar opciones."),
-                Turn("Inventa un bosque.","El bosque azul."),
-                Turn("¿Cómo se llama su lago?","Lago Sereno."),
-                Turn("Dime un color cálido.","Naranja."),
-                Turn("¿Y uno frío?","Azul."),
-                Turn("¿Qué es un eco?","El reflejo de un sonido.")
-            )
-            out.put("fixture",JSONArray(h.map{JSONObject().put("q",it.question).put("a",it.answer)}))
-            for(t in h){
-                s.chat("Tú",t.question);s.chat("Roco",t.answer);s.observeUser(t.question)
+            save("running")
+            val names=listOf("Luz","Nilo","Sol","Leo").shuffled().take(2)
+            val labels=listOf("Citas","JSON","Tercera persona")
+            val order=labels.indices.shuffled()
+            for(round in 0..1){
+                val me=names[round]
+                val user=names[1-round]
+                val items=cases(me,user,round==1)
+                for(format in if(round==0)order else order.reversed()){
+                    checkRun();reset()
+                    val block=labels[format]+" · "+(round+1)+"/2"
+                    items.forEachIndexed{i,item->ask(block,me,user,item,format,i)}
+                }
             }
-            fun rest(key:String){
-                checkRun()
-                val start=SystemClock.elapsedRealtime()
-                sleep(s)
-                check(s.working().isEmpty())
-                out.put(key,JSONObject().put("facts",JSONArray(s.facts())).put("active",s.working().size)
-                    .put("ms",SystemClock.elapsedRealtime()-start))
-            }
-            for(w in windows){
-                checkRun();reset()
-                for(q in probes)ask("Contexto · $w",q,h,s.recall(q),w)
-            }
-            checkRun();compact(s)
-            rest("sleep1")
-            for(q in probes+listOf("¿Cómo se llama mi conejo?","¿Qué me dio alegría?"))
-                ask("Primer descanso",q,emptyList(),s.recall(q))
-            val extra="Me encanta practicar natación."
-            s.chat("Tú",extra);s.chat("Roco","Gracias por contármelo.");s.observeUser(extra)
-            rest("sleep2")
-            for(q in listOf("¿Qué deporte practico?","¿Cómo se llama mi mascota?","¿Qué quiero armar?","¿Cómo se llama mi primo?"))
-                ask("Segundo descanso",q,emptyList(),s.recall(q))
             checkRun()
             done=true
         }finally{
-            prefs.edit().clear().commit()
             Lab.label=if(done)"Evaluación terminada" else "Evaluación parcial"
             save(if(done)"complete" else "interrupted")
         }
