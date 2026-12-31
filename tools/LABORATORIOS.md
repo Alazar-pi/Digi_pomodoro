@@ -1,4 +1,37 @@
-# Digi 0.8.3 · Lectura de resultados
+# Digi 0.8.5 · Laboratorio de Gemma
+
+En **Mente → Experimentos** pulsa **Iniciar experimentos**. Usa el modelo Gemma 4 E2B IT instalado desde la biblioteca de Digi. La sesión se ejecuta en el teléfono y puede durar más de una hora. No hace falta mover el teléfono. Android muestra el progreso en una notificación si le diste permiso. Puedes cancelar y luego iniciar de nuevo para retomar el caso pendiente. Exporta la sesión antes de empezar otra. La pantalla muestra la última sesión.
+
+## Qué se mide
+
+Se programan 181 casos. El último contiene múltiples mediciones. Las pruebas usan escenarios ficticios, sin acceso a documentos del usuario. Los presupuestos de contexto y razonamiento solo se aplican al laboratorio.
+
+| Bloque | Diseño |
+|---|---|
+| A | 20 mediciones por motor en bloques de cinco. Cambio si hay 20 aciertos por lado, al menos 15 victorias pareadas y una mediana de razones de tiempo de 0,90 o menos. Si falla la carga del motor actual se intenta conservar uno funcional. |
+| B | 2.048, 4.096, 8.192 y 16.384 tokens de capacidad solicitada, con una clave al inicio, medio o final. 8K y 16K dependen de la RAM disponible. La longitud real de entrada puede diferir. |
+| C | Cinco problemas con presupuestos de razonamiento de 0, 128, 256, 512 y 1.024 tokens. El motor puede no aprovechar todo el presupuesto. |
+| D | Selección directa, carpetas, plan y llamadas nativas. Tres objetivos de cada longitud entre 1, 2, 3 y 5 pasos. Las herramientas son simuladas. |
+| E | Siete situaciones de error para leer cómo propone recuperarse. |
+| F | Selección directa y jerárquica entre 4, 8, 16, 32 y 64 lectores ficticios. |
+| G | Al final, 15 minutos continuos de inferencias. Si se interrumpe, inicia otro segmento completo al retomar. |
+| H | Cinco días sintéticos en memoria aislada. Se compara recuperación local con resumen asistido. La promesa se comprueba con el motor de reglas. |
+| I | Ocho preguntas sobre un perfil ficticio, sus necesidades, permisos e historial. |
+
+## Leer los resultados
+
+**Guardar localmente** genera un JSON. **Exportar a GitHub** muestra una vista previa pública. Los informes largos se publican con el token de Issues en una incidencia seguida de comentarios numerados. Mantén la app abierta hasta la confirmación. Si se corta el envío, vuelve a exportar la misma sesión para continuar desde la última parte confirmada. Comprueba la numeración antes de darla por completa.
+
+- `ok` y `wrong` indican un resultado comprobable. `review` queda para lectura, sin penalización automática. `technical` y `skip` indican errores u omisiones.
+- `ms` mide el caso. La carga se registra aparte. `cpuMs` corresponde al proceso. `trace` guarda las consignas y respuestas de prueba. Las métricas del motor como `ttftSec` y `tokensPerSec` solo aparecen si el motor devuelve datos positivos.
+- `pssMiB` mide memoria proporcional del proceso. La temperatura y corriente de batería son del teléfono completo. Los tiempos de varias acciones incluyen todas las llamadas necesarias. La desviación estándar es poblacional.
+- **Sistema → Uso de los controles** permite consultar, desactivar, borrar y exportar por separado contadores locales. El cero también puede corresponder a un control que nunca estuvo disponible. El tiempo visible se contabiliza al salir de la pantalla.
+
+---
+
+## Archivo de versiones anteriores
+
+### Digi 0.8.3 · Lectura de resultados
 
 En Mente → Experimentos pulsa Iniciar. La sesión recoge las mediciones, ejecuta las pruebas disponibles y genera un único informe. Exportar a GitHub crea una incidencia con el resumen de las pruebas. Guardar localmente conserva el detalle en un JSON. Cada nueva ejecución reemplaza la anterior. Guarda una copia local antes de repetir si necesitas comparar dos ejecuciones. Revisa el resumen antes de publicarlo en GitHub. Las preferencias privadas tienen una exportación separada.
 
