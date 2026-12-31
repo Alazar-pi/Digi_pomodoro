@@ -104,6 +104,20 @@ def setup(args, device):
     return create, pairs[:split], pairs[split:], [encode(q,a) for q,a in controls]
 
 
+@torch.no_grad()
+def initialize(adapters, path):
+    state = load_file(str(path))
+    if set(state) != {k+"."+n for k in adapters for n in ("a","b")}:
+        raise ValueError("Las capas del adaptador no coinciden con el modelo.")
+    for k,d in adapters.items():
+        for n in ("a","b"):
+            value = state[k+"."+n]
+            target = getattr(d,n)
+            if value.shape != target.shape or not torch.isfinite(value).all():
+                raise ValueError("Factor incompatible")
+            target.copy_(value)
+
+
 def experiment(args, mode):
     out = Path(args.out)/mode
     out.mkdir(parents=True, exist_ok=False)
@@ -127,6 +141,8 @@ def experiment(args, mode):
     for cycle in range(2):
         if cycle==0 or mode=="merge-reset":
             adapters=attach(model,paths)
+            if cycle==0 and args.initial:
+                initialize(adapters,args.initial)
             opt=torch.optim.AdamW([p for p in model.parameters() if p.requires_grad],
                                   lr=0.01 if args.smoke else 2e-4)
         model.train()
@@ -161,6 +177,7 @@ if __name__=="__main__":
     parser.add_argument("--smoke",action="store_true")
     parser.add_argument("--model")
     parser.add_argument("--examples")
+    parser.add_argument("--initial",help="Adaptador inicial local de Digi para Gemma 4 E2B")
     parser.add_argument("--out",required=True)
     args=parser.parse_args()
     if args.smoke:
