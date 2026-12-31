@@ -53,12 +53,12 @@ internal object Research {
             val title=if(id==7)"Lenguaje" else "Orientación"
             "### Lab $id · $title\n$summary"
         }
-        return PublicLab("Digi · Experimentos "+when(doc.optString("version")){"0.8.3"->"0.8.3";"0.8.2"->"0.8.2";else->"7 y 8"}, "$state\n\n$body")
+        return PublicLab("Digi · Experimentos "+when(doc.optString("version")){"0.8.4"->"0.8.4";"0.8.3"->"0.8.3";"0.8.2"->"0.8.2";else->"7 y 8"}, "$state\n\n$body")
     }
     fun batch(ctx:Context,s:BrainStore,data:Map<String,List<Growth.Vector>>?,models:List<Boolean>,
               alive:()->Boolean,reset:()->Unit,notify:()->Unit={},ask:(String,Boolean,Int)->String){
         require(models.isNotEmpty())
-        val current=JSONObject().put("version","0.8.3").put("started",System.currentTimeMillis())
+        val current=JSONObject().put("version","0.8.4").put("started",System.currentTimeMillis())
         fun persist(state:String){
             current.put("state",state)
             val id=current.optInt("active")
@@ -115,7 +115,7 @@ internal object Research {
             alive:()->Boolean,reset:()->Unit,progress:((JSONObject)->Unit)?=null,ask:(String,Boolean)->String){
         val id=if(data==null)7 else 8
         val rows=JSONArray()
-        val doc=JSONObject().put("lab",id).put("results",rows).put("version","0.8.3")
+        val doc=JSONObject().put("lab",id).put("results",rows).put("version","0.8.4")
             .put("time",System.currentTimeMillis()).put("weightsChanged",false)
         val key="lab$id"
         fun checkActive(){check(alive()){"Prueba cancelada"}}

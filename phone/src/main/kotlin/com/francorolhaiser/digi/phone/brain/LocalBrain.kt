@@ -262,10 +262,10 @@ internal object LocalBrain {
         REFLECT("Distingue hechos de interpretaciones."),
         REST("Consolida únicamente experiencias documentadas.")
     }
-    private fun runtime(c:Context,file:File):Engine{
+    private fun runtime(c:Context,file:File,gpu:Boolean=store(c).flag("gpu")):Engine{
         if(engine==null||loadedPath!=file.absolutePath){
             unload();status="Cargando modelo local…"
-            val backend=if(store(c).flag("gpu"))Backend.GPU() else Backend.CPU()
+            val backend=if(gpu)Backend.GPU() else Backend.CPU()
             val newEngine=Engine(EngineConfig(modelPath=file.absolutePath,backend=backend,maxNumTokens=2048,cacheDir=c.cacheDir.path))
             val start=SystemClock.elapsedRealtime();val up=SystemClock.uptimeMillis()
             try{newEngine.initialize()}catch(e:Throwable){runCatching{newEngine.close()};throw e}
@@ -375,6 +375,68 @@ internal object LocalBrain {
             // Atomic same-directory rename retains the old model on failed transfer.
             android.system.Os.rename(part.absolutePath,internalModel(ctx).absolutePath)
         }finally{part.delete();progress=""}
+    }
+    @Volatile var testingDevice=false
+        private set
+    fun tune(c:Context,done:(String?)->Unit):Boolean{
+        val ctx=c.applicationContext
+        val s=store(ctx)
+        if(!hasModel(ctx)||downloading(ctx))return false
+        return submit({token->
+            testingDevice=true
+            fun guard(){
+                check(active(token)){"Prueba cancelada"}
+                if(android.os.Build.VERSION.SDK_INT>=29)
+                    check(ctx.getSystemService(android.os.PowerManager::class.java).currentThermalStatus<3){"Prueba detenida por temperatura"}
+                val info=android.app.ActivityManager.MemoryInfo()
+                ctx.getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(info)
+                check(!info.lowMemory){"Prueba detenida por poca RAM"}
+            }
+            fun test(gpu:Boolean):Tuning.Score{
+                val label=if(gpu)"GPU" else "CPU"
+                unload()
+                guard()
+                status="Cargando $label"
+                val start=SystemClock.elapsedRealtime()
+                val e=runtime(ctx,model(ctx),gpu)
+                val load=SystemClock.elapsedRealtime()-start
+                val cfg=ConversationConfig(systemInstruction=Contents.of("Responde en español sin explicaciones."),
+                    samplerConfig=SamplerConfig(topK=1,topP=1.0,temperature=0.1),
+                    thinkingConfig=ThinkingConfig(enableThinking=false,thinkingTokenBudget=0),maxOutputToken=24)
+                guard()
+                status="Preparando $label"
+                send(e,cfg,"Responde solo con la palabra azul.",token)
+                var hits=0
+                val times=Tuning.cases.mapIndexed{i,(prompt,key)->
+                    guard()
+                    status="$label · prueba ${i+1} de 3"
+                    val t=SystemClock.elapsedRealtime()
+                    val a=send(e,cfg,prompt,token).first
+                    val dt=SystemClock.elapsedRealtime()-t
+                    if(a.trim().trim('.','"',' ','*').lowercase()==key)hits++
+                    dt
+                }
+                guard()
+                return Tuning.Score(hits,times.sorted()[1],load,android.os.Debug.getPss()/1024)
+            }
+            try{
+                guard()
+                s.put("tune_report","Prueba interrumpida. Puedes volver a iniciarla.")
+                val cpu=test(false)
+                guard()
+                // Never persist a tentative GPU backend. Native driver crashes must leave CPU usable.
+                s.flag("gpu",false,true)
+                s.put("tune_report","CPU · "+cpu.show()+"\nGPU sin completar. Se conserva CPU.")
+                val gpu=try{test(true)}catch(e:Exception){guard();null}catch(e:LinkageError){null}
+                unload()
+                guard()
+                val best=Tuning.useGpu(cpu,gpu)
+                s.flag("gpu",best,true)
+                s.put("tune_report","CPU · "+cpu.show()+"\nGPU · "+(gpu?.show()?:"prueba fallida o incompatible")+
+                    "\nRecomendación · "+if(best)"GPU" else "CPU")
+                status="Prueba terminada"
+            }finally{unload();testingDevice=false}
+        },done)
     }
     fun changeBackend(c:Context,gpu:Boolean):Boolean{
         if(busy.get())return false

@@ -765,8 +765,47 @@ class PhoneActivity:Activity(){
         }
         fold(social)
     }
+    private var refreshPower:(()->Unit)?=null
+    private fun performance(s:BrainStore){
+        val box=section(root)
+        box.addText("Rendimiento",18f,ink,true)
+        val device=if(Build.MODEL.uppercase().contains("X6853"))"Note 40 · Helio G99 Ultimate · Mali-G57 MC2" else Build.MODEL
+        box.addText(device,14f,secondary)
+        val live=box.addText("Leyendo consumo…",14f,ink)
+        box.addText("CPU de Digi por núcleo (puede superar 100 %). La corriente y la temperatura son de la batería del teléfono. Corriente negativa indica descarga.",13f,secondary)
+        val report=box.addText("",14f,ink)
+        box.addText("Compara el modelo principal con 3 tareas locales idénticas después de calentar cada motor. Se activa GPU si acierta las 3 y tarda al menos un 10 % menos. Mantén esta pantalla abierta.",13f,secondary)
+        val start=box.addButton("Optimizar CPU y GPU",true){
+            if(!LocalBrain.tune(this,::noticeResult))noticeResult("Instala el modelo y espera a que quede libre.")
+            refreshPower?.invoke()
+        }
+        val cancel=box.addButton("Cancelar prueba"){if(LocalBrain.testingDevice)LocalBrain.cancel()}
+        val manual=box.addButton("Volver a CPU"){
+            if(LocalBrain.changeBackend(this,false))refreshPower?.invoke()
+        }
+        fold(box,true)
+        val meter=PowerPanel()
+        val reading=java.util.concurrent.atomic.AtomicBoolean(false)
+        refreshPower={
+            val busy=LocalBrain.isBusy()
+            val testing=LocalBrain.testingDevice
+            val engine=if(s.flag("gpu"))"GPU" else "CPU"
+            report.text=if(testing)"Optimizando · "+LocalBrain.status else "Configurado · "+engine+"\n"+s.text("tune_report","Sin mediciones")
+            start.isEnabled=!busy
+            cancel.visibility=if(testing)View.VISIBLE else View.GONE
+            manual.visibility=if(!busy&&s.flag("gpu"))View.VISIBLE else View.GONE
+            if(live.isShown&&reading.compareAndSet(false,true)){
+                android.os.AsyncTask.THREAD_POOL_EXECUTOR.execute{
+                    val sample=runCatching{meter.read(applicationContext)}.getOrDefault("Consumo no disponible")
+                    reading.set(false)
+                    handler.post{if(live.isAttachedToWindow)live.text=sample}
+                }
+            }
+        }
+    }
     private fun brain(){
         val store=LocalBrain.store(this)
+        performance(store)
         laboratory()
         agentPanel(store)
         library()
@@ -775,9 +814,11 @@ class PhoneActivity:Activity(){
         model.addText("Si ya descargaste Gemma, no necesitas importar nada. Usa esta opción solo para cambiar el modelo de chat por un archivo compatible .litertlm de tu teléfono.",13f,secondary)
         model.addButton("Elegir otro modelo desde el teléfono"){if(LocalBrain.isBusy()){Toast.makeText(this,"Cerebro ocupado",Toast.LENGTH_SHORT).show();return@addButton}
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE)},62)}
-        val gpu=Switch(this).apply{text="Usar GPU (experimental)";setTextColor(ink);isChecked=store.flag("gpu")
-            setOnCheckedChangeListener{v,on->if(!LocalBrain.changeBackend(this@PhoneActivity,on)){v.setOnCheckedChangeListener(null);v.isChecked=!on;Toast.makeText(this@PhoneActivity,"Cerebro ocupado; vuelve a abrir esta pantalla",Toast.LENGTH_SHORT).show()}}}
-        model.addView(gpu)
+        model.addButton("Cambiar motor manualmente"){
+            AlertDialog.Builder(this).setTitle("Motor de inferencia").setItems(arrayOf("CPU","GPU (experimental)")){_,i->
+                if(!LocalBrain.changeBackend(this,i==1))noticeResult("Cerebro ocupado") else refreshBrain()
+            }.show()
+        }
         model.addButton("Desactivar iniciativa y detener tarea"){LocalBrain.enable(this,false);render()}
         val instincts=section(root);instincts.addText("Instintos",18f,ink,true)
         val auto=Switch(this).apply{text="Iniciativa autónoma";setTextColor(ink);isChecked=store.flag("enabled");setOnCheckedChangeListener{_,on->LocalBrain.enable(this@PhoneActivity,on)}}
@@ -907,6 +948,7 @@ class PhoneActivity:Activity(){
     private fun refreshBrain(){
         if(!::brainStatus.isInitialized)return
         labRefresh?.invoke()
+        refreshPower?.invoke()
         modelUpdates.forEach{it()}
         val s=LocalBrain.store(this)
         brainStatus.text=if(LocalBrain.hasModel(this)){
