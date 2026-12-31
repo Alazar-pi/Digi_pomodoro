@@ -50,7 +50,7 @@ class FloatingDigiService:Service(){
     private var lastResourceAt=0L
     private var cachedResources:com.francorolhaiser.digi.phone.resources.ResourceSnapshot?=null
     private var touchActive=false
-    private var size=56
+    private var size=88
     private var moveStamp=0L
     private var marker=Signal.READY
     private var signals=true
@@ -141,7 +141,7 @@ class FloatingDigiService:Service(){
         val nx=(b.left+model.x*b.width()).roundToInt();val ny=(b.top+model.y*b.height()).roundToInt()
         val safeFlags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
         val flags=safeFlags or (if(model.hiding)WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0)
-        val alpha=if(model.hiding).45f else if(prefs().getBoolean("discreet",false)&&!touchActive&&!chat.open).72f else 1f
+        val alpha=if(model.hiding).45f else if(prefs().getBoolean("discreet",true)&&!touchActive&&!chat.open).72f else 1f
         val dimension=px(size.toFloat())
         val changed=p.width!=dimension||nx!=p.x||ny!=p.y||p.flags!=flags||p.alpha!=alpha
         p.width=dimension;p.height=dimension;p.x=nx;p.y=ny;p.flags=flags;p.alpha=alpha
@@ -206,7 +206,7 @@ class FloatingDigiService:Service(){
             if(shouldShow){
                 if(now>=nextSignal){
                     nextSignal=now+500
-                    val n=overlaySize(prefs().getInt("pet_size",56))
+                    val n=overlaySize(prefs().getInt("pet_size",88))
                     if(n!=size)size=n
                     val stamp=prefs().getLong("agent_move",0)
                     if(stamp!=moveStamp&&!touchActive){

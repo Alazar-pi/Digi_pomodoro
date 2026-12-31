@@ -11,7 +11,7 @@ internal class BrainStore(context:Context,scope:String=StorageContract.COGNITION
     private val p=context.getSharedPreferences(scope,Context.MODE_PRIVATE)
     fun styleCommit(v:Int,prev:Int,batch:Long)=p.edit().putInt("style_v",v).putInt("style_prev",prev).putLong("style_done",batch).commit()
     fun qCommit(v:Int,prev:Int)=p.edit().putInt("q_revision",v).putInt("q_prev",prev).commit()
-    fun flag(k:String,d:Boolean=false)=p.getBoolean(k,d)
+    fun flag(k:String,d:Boolean=false)=k!="style" && p.getBoolean(k,d)
     fun flag(k:String,v:Boolean,write:Boolean){if(write)p.edit().putBoolean(k,v).apply()}
     fun text(k:String,d:String="")=p.getString(k,d)?:d
     fun put(k:String,v:String){p.edit().putString(k,v).apply()}
@@ -101,11 +101,11 @@ internal class BrainStore(context:Context,scope:String=StorageContract.COGNITION
     }
     fun facts()=(rows("autobiography",256)+rows("memory_pending",128))
         .filter{it.optString("kind")=="Usuario"}.map{it.optString("text")}.filter{Evidence.accepts(it)}
-    fun recall(message:String)=Evidence.fit(Evidence.rank(message,facts()).map{"Usuario: "+it},530)
+    fun recall(message:String)=Evidence.fit(Evidence.rank(message,facts()).map{"«"+it+"»"},530)
     fun extract():String{
         val pending=rows("memory_pending",128).map{it.optString("text")}
         val messages=working().filter{it.optString("role")=="Tú"}.map{it.optString("text")}.filter{Evidence.accepts(it)}
-        return Evidence.fit((pending+messages).distinct().map{"Usuario: "+it},840)
+        return Evidence.fit((pending+messages).distinct().map{"«"+it+"»"},840)
     }
     fun recipes():List<Recipe> = rows("recipes",20).mapNotNull{j->
         val a=j.optJSONArray("steps")?:return@mapNotNull null

@@ -4,14 +4,13 @@ internal data class Needs(val social:Int,val exploration:Int,val rest:Int){
     fun choose(canChat:Boolean,canExplore:Boolean,canRest:Boolean,force:Boolean=false):Instinct?=when{
         canRest&&rest>=100->Instinct.CONSERVACION
         canChat&&social>=80->Instinct.SOCIABILIDAD
-        canExplore&&(force||exploration>=75)->Instinct.EXPLORACION
         else->null
     }
     companion object{
         const val MINUTE=60000L
         fun levels(now:Long,contact:Long,experiment:Long,rested:Long,turns:Int,quiet:Boolean,sleeping:Boolean):Needs{
             fun elapsed(since:Long,minutes:Int)=((now-since).coerceIn(0,minutes*MINUTE)*100/(minutes*MINUTE)).toInt()
-            return Needs(elapsed(contact,60),elapsed(experiment,4),
+            return Needs(elapsed(contact,60),50,
                 if(sleeping)0 else if(quiet)100 else maxOf(elapsed(rested,480),(turns.coerceIn(0,24)*100)/24))
         }
         val greetings=listOf("Hola, ¿cómo estás?", "¿Qué estás haciendo?", "¿Tienes un minuto para hablar?", "¿Cómo va tu día?", "¿Me cuentas algo de hoy?")
@@ -83,6 +82,11 @@ internal object MindChecks{
         check(!Evidence.accepts("¿Cómo se llama mi hermano?"))
         check(Evidence.rank("¿Mi hermano?",listOf("Mi mascota se llama Coco.")).isEmpty())
         check(Evidence.fit(listOf("demasiado largo","sí"),3)=="sí")
+        check(Evidence.rank("¿Cómo se llama mi mascota?",listOf("Mi gato es Leo.")).size==1)
+        check(Evidence.rank("¿Cómo se llama mi perro?",listOf("Mi gato es Leo.")).isEmpty())
+        val sample=List(16){Turn("Pregunta $it","Respuesta $it")}
+        check(ConversationPlan.simple("Sol","Ana","Hola",sample).history==sample.takeLast(4))
+        check(ConversationPlan.simple("Sol","Ana","Hola",sample,pairs=8).history==sample.takeLast(8))
         check(Guide.children("").size==5)
         check(Guide.manual().keys.none{it.contains("identity")})
         check(Guide.parse("agranda tu widget")==Action("size","+"))
@@ -101,9 +105,13 @@ internal object MindChecks{
         val now=1000*Needs.MINUTE
         fun levels(min:Int,turns:Int=0,sleep:Boolean=false)=Needs.levels(now,now-min*Needs.MINUTE,now-min*Needs.MINUTE,now-min*Needs.MINUTE,turns,false,sleep)
         check(levels(0).choose(true,true,true)==null)
-        check(levels(3).choose(true,true,true)==Instinct.EXPLORACION)
+        for(m in 0..1440){
+            check(levels(m).exploration==50 && levels(m,sleep=true).exploration==50)
+            check(levels(m).choose(false,true,false,true)==null)
+        }
+        check(levels(3).choose(true,true,true)==null)
         check(levels(47).social<80&&levels(48).choose(true,true,true)==Instinct.SOCIABILIDAD)
-        check(levels(48).choose(false,true,true)==Instinct.EXPLORACION)
+        check(levels(48).choose(false,true,true)==null)
         check(levels(48,24).choose(true,true,true)==Instinct.CONSERVACION)
         check(levels(480).rest==100&&levels(481,24,true).rest==0)
         check(Needs.greeting(0)!=Needs.greeting(1))

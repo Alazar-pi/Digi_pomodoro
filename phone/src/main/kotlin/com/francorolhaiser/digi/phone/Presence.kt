@@ -37,7 +37,7 @@ internal fun bodyLabel(raw:String)=when(raw){
     else->"Activo"
 }
 
-internal fun overlaySize(value:Int)=if(value in listOf(56,72,88))value else 56
+internal fun overlaySize(value:Int)=if(value in listOf(56,72,88))value else 88
 internal fun panelLeft(x:Int,pet:Int,width:Int,screen:Int,margin:Int)=
     (x+pet/2-width/2).coerceIn(margin,(screen-width-margin).coerceAtLeast(margin))
 
@@ -50,7 +50,7 @@ internal object PresenceChecks{
         check(signal(false,false,"EXPLORACION","",true,true)==Signal.INVITE)
         check(signal(false,false,"","",true,false)==Signal.SETUP)
         check(signal(false,false,"","",false,true)==Signal.READY)
-        check(overlaySize(-4)==56&&overlaySize(72)==72)
+        check(overlaySize(-4)==88&&overlaySize(72)==72)
         for(w in listOf(280,320,360,412,768))for(p in listOf(56,72,88))for(x in 0..w-p){
             val width=minOf(w-16,340)
             val left=panelLeft(x,p,width,w,8)

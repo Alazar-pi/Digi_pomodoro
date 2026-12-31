@@ -464,37 +464,26 @@ internal object LocalBrain {
                 s.chat("Tú",message);s.chat(name,reply);status="Sin modelo";phase="";return@submit
             }
             s.flag("manual_sleep",false,true);s.putLong("nap_until",0)
-            if(Dialogue.identity(message)){
+            if(!hasModel(ctx)){
                 reply="Me llamo $name. Soy tu compañero digital."
-            }else if(message.trim('¿','?',' ','!','.').lowercase() in listOf("cómo me llamo","como me llamo","cuál es mi nombre","cual es mi nombre")){
-                reply=if(user.isBlank())"Puedes decirme cómo llamarte en Sistema → Identidad." else "Te llamas $user."
             }else{
-                fun request()=ConversationPlan.simple(name,user,message,s.turns(),
-                    listOfNotNull(s.recall(message),hub.feel(),greeting?.let{"Invitación reciente: "+it}).filter{it.isNotBlank()}.distinct().joinToString("\n"))
+                fun request(history:List<Turn> = s.turns())=ConversationPlan.simple(name,user,message,history,
+                    s.recall(message),listOfNotNull(hub.feel(),greeting?.let{"Invitación reciente: "+it}).joinToString("\n"))
                 var req=request()
                 status="Pensando"
                 val result=try{conversation(ctx,token,req)}catch(e:Exception){
                     if(!active(token)||!Regex("context|token|length|sequence|too long",RegexOption.IGNORE_CASE).containsMatchIn(e.message.orEmpty()))throw e
                     unload()
                     if(s.working().isNotEmpty())compactChat(s,token)
-                    req=ConversationPlan.simple(name,user,message,emptyList(),s.recall(message))
+                    req=request(emptyList())
                     conversation(ctx,token,req)
                 }
                 reply=result.first;count=result.second
                 if(Dialogue.reject(message,reply)){
-                    val retry=ConversationPlan.simple(name,user,message,emptyList(),s.recall(message))
+                    val retry=request(emptyList())
                     reply=conversation(ctx,token,retry.copy(system=retry.system+" Contesta sin saludar. Propón un tema si te lo piden.")).first
                     count=0
                     if(Dialogue.reject(message,reply))reply=Dialogue.fallback(message)
-                }else if(s.flag("style")&&s.number("style_v")>0&&TrainWeights.ready(ctx)){
-                    val first=reply
-                    reply=runCatching{
-                        val alt=conversation(ctx,token,req.copy(system=req.system+" Usa un tono cercano.")).first
-                        check(!Dialogue.reject(message,alt)&&first!=alt)
-                        unload()
-                        Style.choose(ctx,s,message,first,alt)
-                    }.getOrElse{s.put("style_chat","Respuesta original · "+it.javaClass.simpleName);first}
-                    if(reply!=first)count=0
                 }
             }
             check(active(token))
@@ -548,18 +537,12 @@ internal object LocalBrain {
         val levels=needs(ctx,low)
         val allowChat=now>=s.long("quiet_until")&&screen&&!quiet&&s.flag("social")&&hasModel(ctx)&&s.text("invite").isBlank()&&
             now-s.long("invite_at")>=90*Needs.MINUTE
-        val allowExplore=!quiet&&(screen||bgSafe)&&(hasModel(ctx)||(Qwen.ready(ctx)&&s.flag("q_auto",true)))
+        val allowExplore=false
         val d=if(training)Instinct.CONSERVACION else levels.choose(allowChat,allowExplore,screen||bgSafe||quiet,force)?:return false
         val accepted=submit({token->
             s.putLong("last_tick",now);instinct=d.name;phase="Observar"
             when(d){
-                Instinct.EXPLORACION -> {
-                    s.putLong("last_experiment",now)
-                    s.number("social_wait",s.number("social_wait")+1,true)
-                    if(Qwen.ready(ctx)&&s.flag("q_auto",true)&&(s.number("explorations")%2==0||!hasModel(ctx)))runPractice(ctx,s,token,true)
-                    else if(hasModel(ctx)&&s.flag("suggest_web")&&s.text("web_query").isBlank()&&s.number("explorations")%4==3)proposeWeb(ctx,s,token) else explore(ctx,s,token)
-                    s.number("explorations",s.number("explorations")+1,true)
-                }
+                Instinct.EXPLORACION -> return@submit
                 Instinct.SOCIABILIDAD -> {
                     phase="Proponer"
                     val ix=s.number("greeting_index")

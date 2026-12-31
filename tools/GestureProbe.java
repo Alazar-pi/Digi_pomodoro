@@ -78,8 +78,8 @@ public final class GestureProbe extends Instrumentation {
             SystemClock.sleep(160);shot("shaken");
             point(2,300,810);point(1,300,810);
             SystemClock.sleep(3500);shot("refuge");
-            verify("Agranda tu widget","72 dp");
-            SystemClock.sleep(1300);shot("larger");
+            verify("Hazte más pequeño","72 dp");
+            SystemClock.sleep(1300);shot("smaller");
             if(target.getSharedPreferences("phone_v04",0).getInt("pet_size",0)!=72)throw new Exception("size");
             verify("Deshaz lo último","Deshecho");
             verify("Crea carpeta ideas","Guardado");

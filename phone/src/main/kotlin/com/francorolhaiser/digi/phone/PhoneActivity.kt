@@ -62,7 +62,7 @@ class PhoneActivity:Activity(){
     private fun meters(box:LinearLayout){
         needMeters.clear()
         val colors=if(light)listOf(0xff09634d,0xff204e9f,0xff6536ab)else listOf(0xff79e2b3,0xff79a8ff,0xffb59aff)
-        for((i,title) in listOf("Socializar","Explorar","Descansar").withIndex()){
+        for((i,title) in listOf("Socializar","Explorar ⏸","Descansar").withIndex()){
             val row=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
             val tint=colors[i].toInt()
             row.addView(label(title,14f,ink),LinearLayout.LayoutParams(dp(94),-2))
@@ -217,7 +217,7 @@ class PhoneActivity:Activity(){
         val prefs=DigiMemory.prefs(this)
         for((key,title) in listOf("discreet" to "Transparencia discreta","dock" to "Acoplar al borde al soltar","haptic" to "Vibración al acariciar","sound" to "Sonido breve al acariciar")){
             control.addView(Switch(this).apply{
-                text=title;minHeight=dp(48);setTextColor(ink);isChecked=prefs.getBoolean(key,key=="haptic")
+                text=title;minHeight=dp(48);setTextColor(ink);isChecked=prefs.getBoolean(key,key=="haptic"||key=="discreet")
                 setOnCheckedChangeListener{_,on->prefs.edit().putBoolean(key,on).apply()}
             })
         }
@@ -229,7 +229,7 @@ class PhoneActivity:Activity(){
         }
         val sizes=listOf(56,72,88)
         val names=arrayOf("Pequeño","Mediano","Grande")
-        fun sizeIndex()=sizes.indexOf(overlaySize(prefs.getInt("pet_size",56)))
+        fun sizeIndex()=sizes.indexOf(overlaySize(prefs.getInt("pet_size",88)))
         control.addButton("Tamaño · "+names[sizeIndex()]){
             AlertDialog.Builder(this).setTitle("Tamaño de Digi").setSingleChoiceItems(names,sizeIndex()){dialog,i->
                 prefs.edit().putInt("pet_size",sizes[i]).apply();dialog.dismiss();render()
@@ -409,18 +409,6 @@ class PhoneActivity:Activity(){
             view.background=surface(if(mine&&light)0xffd8f3e8.toInt() else if(mine)0xff263c39.toInt() else card,17)
             view.textSize=16f
             (view.layoutParams as LinearLayout.LayoutParams).apply{if(mine)leftMargin=dp(34) else rightMargin=dp(34)}
-            val prev=rows.getOrNull(i-1)
-            if(role!="Tú"&&prev!=null&&prev.optString("role")=="Tú")view.setOnClickListener{
-                val s=LocalBrain.store(this)
-                if(!s.flag("style")){noticeResult("Activa Personalidad en Mente.");return@setOnClickListener}
-                val q=prev.optString("text")
-                val edit=EditText(this).apply{setText(original);maxLines=6;filters=arrayOf(android.text.InputFilter.LengthFilter(1200))}
-                AlertDialog.Builder(this).setTitle("Enseñar a Digi")
-                    .setMessage("Tu mensaje\n$q\n\nAprueba la respuesta tal cual o escribe la que preferirías. Se guardan localmente el mensaje, la original y tu versión. Se usan hasta 48 tokens finales del mensaje y 64 iniciales de cada respuesta.")
-                    .setView(edit).setNegativeButton("Cancelar",null).setPositiveButton("Guardar ejemplo"){_,_->
-                        noticeResult(if(Style.save(s,q,original,edit.text.toString()))"Guardado · "+s.rows("styles").size+" mensajes distintos" else "Sin cambios. Revisa el texto y espera a que Digi esté libre.")
-                    }.show()
-            }
         }
         if(follow){val scroll=pageScroll;scroll.post{scroll.fullScroll(View.FOCUS_DOWN)}}
     }
@@ -536,8 +524,8 @@ class PhoneActivity:Activity(){
         Lab.restore(this)
         val box=section(root)
         box.addText("Laboratorio cognitivo",18f,ink,true)
-        box.addText("Memoria y descanso · 0.7.6",15f,ink,true)
-        box.addText("Compara las respuestas sin recuerdos, al despertar y con historial. Incluye una segunda historia al azar. Usa datos ficticios y reemplaza el informe anterior.",13f,secondary)
+        box.addText("Perspectiva y contexto · 0.7.7",15f,ink,true)
+        box.addText("Compara 4, 8 y 16 intercambios. Verifica identidad, recuerdos y reformulaciones tras dos descansos. Usa datos ficticios y reemplaza el informe anterior.",13f,secondary)
         val info=box.addText("",14f,accent)
         val bar=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=Lab.total}
         box.addView(bar,LinearLayout.LayoutParams(-1,dp(12)))
@@ -618,12 +606,8 @@ class PhoneActivity:Activity(){
         model.addView(gpu)
         model.addButton("Detener procesamiento cognitivo"){LocalBrain.enable(this,false);render()}
         val explorer=section(root)
-        explorer.addText("Exploración con herramientas",18f,ink,true)
+        explorer.addText("Herramientas · pruebas manuales",18f,ink,true)
         explorerStatus=explorer.addText("",14f,secondary)
-        explorer.addView(Switch(this).apply{
-            text="Usar Qwen en ciclos autónomos";setTextColor(ink);isChecked=store.flag("q_auto",true)
-            setOnCheckedChangeListener{_,v->store.flag("q_auto",v,true)}
-        })
         explorer.addText("Cada prueba pide dos acciones de lectura en orden. Ambos modelos recorren los mismos cuatro objetivos. El diario guarda los resultados.",13f,secondary)
         for(q in listOf(true,false))explorer.addButton(if(q)"Probar Qwen" else "Probar modelo principal"){
             if(!LocalBrain.practice(this,q,::noticeResult))Toast.makeText(this,"Cerebro ocupado",Toast.LENGTH_SHORT).show()
@@ -634,7 +618,7 @@ class PhoneActivity:Activity(){
         val bgMode=Switch(this).apply{text="Actividad con pantalla apagada";setTextColor(ink);isChecked=store.flag("background",true)
             setOnCheckedChangeListener{_,on->store.flag("background",on,true);refreshBrain()}}
         instincts.addView(bgMode)
-        instincts.addText("Inicia el servicio de Digi y habilita iniciativa autónoma. Con la pantalla apagada se permite explorar y descansar; no se envían invitaciones sociales nuevas. Mantener el procesador activo puede gastar batería; se respeta ahorro de energía y temperatura.",13f,secondary)
+        instincts.addText("Inicia el servicio de Digi y habilita iniciativa autónoma. Con la pantalla apagada se permite descansar y no se envían invitaciones sociales nuevas. Mantener el procesador activo puede gastar batería; se respeta ahorro de energía y temperatura.",13f,secondary)
         instincts.addButton("Iniciar servicio en segundo plano"){
             store.flag("background",true,true);LocalBrain.enable(this,true);bgMode.isChecked=true;auto.isChecked=true
             if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
@@ -646,7 +630,7 @@ class PhoneActivity:Activity(){
         val soc=Switch(this).apply{text="Iniciativas sociales";setTextColor(ink);isChecked=store.flag("social");setOnCheckedChangeListener{_,on->LocalBrain.social(this@PhoneActivity,on)}}
         instincts.addView(soc)
         instincts.addText("Con el personaje visible y el chat instalado, Digi puede saludarte a partir del 80 % de necesidad social. Toca el saludo para responder. Si no respondes, espera al menos 90 minutos entre saludos.",13f,secondary)
-        instincts.addText("Exploración crece desde el último intento. Descanso aumenta con el tiempo, las conversaciones y la batería baja. Al dormir se guardan notas y se vacía el contexto activo.",13f,secondary)
+        instincts.addText("Exploración está en pausa al 50 %. Descanso aumenta con el tiempo, las conversaciones y la batería baja. Al dormir se guardan notas y se vacía el contexto activo.",13f,secondary)
         instincts.addButton("Ejecutar un ciclo de prueba"){
             val r=DeviceResources.read(this)
             if(!LocalBrain.tick(this,true,r.battery,r.charging,force=true))Toast.makeText(this,"Activa iniciativa, despierta a Digi o espera a que termine el trabajo.",Toast.LENGTH_LONG).show()
@@ -654,7 +638,7 @@ class PhoneActivity:Activity(){
         instincts.addButton("Dormir ahora"){if(!LocalBrain.manualSleep(this,::noticeResult))Toast.makeText(this,"Cerebro ocupado",Toast.LENGTH_SHORT).show()}
         instincts.addButton("Despertar"){LocalBrain.wake(this);refreshBrain()}
         val learning=section(root);learning.addText("Aprendizaje durante el descanso",18f,ink,true)
-        learning.addText("Qwen3 LoRA experimental · ARM64. Entrena la selección de herramientas sobre pasos verificados. Usa pesos SafeTensors independientes de Qwen LiteRT. El estilo tiene su propio interruptor y adaptador.",13f,secondary)
+        learning.addText("Qwen3 LoRA experimental · ARM64. Entrena la selección de herramientas sobre pasos verificados. Usa pesos SafeTensors independientes de Qwen LiteRT. El chat utiliza solo el modelo principal.",13f,secondary)
         val train=Switch(this).apply{text="Aprender herramientas";setTextColor(ink);isChecked=store.flag("learning",true)
             setOnCheckedChangeListener{_,on->store.flag("learning",on,true);refreshBrain()}}
         learning.addView(train)
@@ -663,12 +647,7 @@ class PhoneActivity:Activity(){
         learning.addButton("Restaurar pesos anteriores"){if(LocalBrain.rollbackLearning(this))refreshBrain() else Toast.makeText(this,"Sin checkpoint anterior o cerebro ocupado.",Toast.LENGTH_SHORT).show()}
         val style=section(root)
         style.addText("Personalidad · experimental",18f,ink,true)
-        val toggle=Switch(this).apply{
-            text="Aprender y aplicar mi estilo preferido";setTextColor(ink);isChecked=store.flag("style")
-            setOnCheckedChangeListener{_,on->store.flag("style",on,true);refreshBrain()}
-        }
-        style.addView(toggle)
-        style.addText("Usa los pesos de 1,50 GB. En Chat toca las respuestas que quieras enseñar. Se conservan hasta 16 ejemplos privados. Desde 3 mensajes distintos, al dormir prueba los últimos 5 y reserva el primero para evaluar. Tras aceptar un ajuste, Qwen elige entre dos respuestas del modelo principal. Puede tardar más. Al apagarlo se conserva el aprendizaje sin aplicarlo.",13f,secondary)
+        style.addText("En pausa. El modelo de chat responde directamente. Se conservan los ejemplos y ajustes anteriores.",13f,secondary)
         style.addButton("Ver ejemplos guardados"){
             val log=store.rows("styles").joinToString("\n\n"){j->"Tú · "+j.optString("q")+"\nPreferida · "+j.optString("a")+j.optString("b").let{if(it.isBlank())"" else "\nOriginal · "+it}}
             AlertDialog.Builder(this).setTitle("Ejemplos locales").setMessage(log.ifBlank{"Sin ejemplos"}).setPositiveButton("Cerrar",null).show()
@@ -680,13 +659,11 @@ class PhoneActivity:Activity(){
             AlertDialog.Builder(this).setTitle("¿Borrar el aprendizaje de estilo?").setMessage("Se eliminan los ejemplos y adaptadores de personalidad. Se conservan el chat, la memoria y las herramientas.")
                 .setNegativeButton("Cancelar",null).setPositiveButton("Borrar"){_,_->
                     val ok=Style.restore(this,store,true)
-                    toggle.isChecked=store.flag("style")
                     noticeResult(if(ok)"Estilo eliminado" else "No se completó el borrado. Intenta cuando Digi esté libre.")
                 }.show()
         }
         val web=section(root);web.addText("Exploración de internet",18f,ink,true)
-        val webSwitch=Switch(this).apply{text="Proponer investigaciones públicas";setTextColor(ink);isChecked=store.flag("suggest_web");setOnCheckedChangeListener{_,on->store.flag("suggest_web",on,true)}}
-        web.addView(webSwitch);web.addText("Digi propone consultas por iniciativa propia. Solo se envían a Wikipedia si autorizas el texto exacto; no salen conversaciones ni recuerdos.",13f,secondary)
+        web.addText("Las sugerencias automáticas están en pausa. Puedes iniciar una consulta manual.",13f,secondary)
         brainWeb=web.addText("",14f,secondary)
         web.addButton("Proponer investigación"){if(!LocalBrain.webProposal(this,::noticeResult))Toast.makeText(this,"Cerebro ocupado o sin modelo",Toast.LENGTH_SHORT).show()}
         web.addButton("Autorizar consulta"){
@@ -790,19 +767,12 @@ class PhoneActivity:Activity(){
             "\n"+s.text("q_status","Aún no entrenado")
         if(::brainLearning.isInitialized){
             val count=s.rows("styles").size
-            val state=when{
-                !s.flag("style")->"Desactivado"
-                !TrainWeights.ready(this)->"Faltan pesos de entrenamiento"
-                count<3->"Faltan "+(3-count)+" ejemplos"
-                s.long("style_seq")!=s.long("style_done")->"Pendiente de descanso con carga y RAM suficiente (pausa de 5 min)"
-                else->"Sin ejemplos nuevos"
-            }
-            brainLearning.append("\n\nPersonalidad r"+s.number("style_v")+" · "+count+" ejemplos\n"+state+"\n"+s.text("style_status")+"\n"+s.text("style_chat"))
+            brainLearning.append("\nEstilo en pausa · "+count+" ejemplos guardados")
         }
         brainInvite.text=s.text("invite").ifBlank{"Sin invitación pendiente."}
         brainWeb.text=s.text("web_query").ifBlank{"Sin consulta propuesta."}+"\n"+s.text("web_goal")
         val learned=s.recipes()
-        brainSkills.text=if(learned.isEmpty())"Explora para desbloquear procedimientos comprobados." else "Procedimientos validados · "+learned.size
+        brainSkills.text=if(learned.isEmpty())"Sin procedimientos validados. Exploración en pausa." else "Procedimientos validados · "+learned.size
         val stamp=learned.joinToString{it.id+it.steps.joinToString()}
         if(recipeStamp!=stamp){
             recipeStamp=stamp;paths.removeAllViews()
@@ -923,7 +893,7 @@ class PhoneActivity:Activity(){
                 }
                 val quiet=java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) in 0..5||low
                 val chatAllowed=System.currentTimeMillis()>=brain.long("quiet_until")&&has&&brain.flag("social")&&invite.isBlank()&&!quiet&&System.currentTimeMillis()-brain.long("invite_at")>=90*Needs.MINUTE
-                val exploreAllowed=!quiet&&(has||Qwen.ready(this)&&brain.flag("q_auto",true))
+                val exploreAllowed=false
                 forecast.text=when{
                     asleep->"En descanso · se redujo la actividad"
                     busy->"En curso · "+LocalBrain.phase

@@ -22,9 +22,9 @@ class CognitiveBodyPolicy(private val instinct:()->String,private val invitation
     override fun decide(observation:Observation):Decision?=when(observation.event){
         Event.TOUCH->Decision("Responder al contacto","pat")
         Event.MANUAL_POSE->Decision("Aceptar postura","pose")
-        Event.APP_CHANGED->if(instinct()=="EXPLORACION")Decision("Observar el entorno","notice") else null
+        Event.APP_CHANGED->null
         Event.READY->if(!observation.ready)null else when(instinct()){
-            "EXPLORACION"->Decision("Explorar el entorno","explore")
+            "EXPLORACION"->null
             "SOCIABILIDAD"->if(invitation())Decision("Invitar al usuario","attention") else null
             else->null
         }

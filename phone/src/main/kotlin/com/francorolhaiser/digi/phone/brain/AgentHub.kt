@@ -12,7 +12,7 @@ internal class AgentHub(val c:Context,val s:BrainStore){
     private val prefs=DigiMemory.prefs(c)
     private fun state()=JSONObject(own.getString("store","{}")?:"{}")
     private fun current(id:String)=when(id){
-        "size"->prefs.getInt("pet_size",56).toString()
+        "size"->prefs.getInt("pet_size",88).toString()
         "move"->DigiMemory.body(c).x.toString()
         "quiet"->s.long("quiet_until").toString()
         "sound","signals","haptic","animation"->prefs.getBoolean(id,id!="sound").toString()
@@ -71,7 +71,7 @@ internal class AgentHub(val c:Context,val s:BrainStore){
     }
     fun feel():String{
         val n=LocalBrain.needs(c)
-        return "Necesidad de socializar "+n.social+" %, explorar "+n.exploration+" %, descansar "+n.rest+" %. Cuerpo · "+FloatingDigiService.bodyState
+        return "Necesidad de socializar "+n.social+" %, exploración pausada al "+n.exploration+" %, descansar "+n.rest+" %. Cuerpo · "+FloatingDigiService.bodyState
     }
     private fun query(a:Action):String{
         val tools=AgentTools(c,s)
