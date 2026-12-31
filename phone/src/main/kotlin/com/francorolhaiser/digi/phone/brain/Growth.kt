@@ -71,6 +71,24 @@ internal object Growth {
         return Result(null,0,feedback,log)
     }
 
+    // Ground truth for collection only. Never given to either model as a rule.
+    fun positionReady(v:Vector,step:Int)=if(step%2==0)v.z>8.4 else v.z< -8.4
+
+    fun outcome(row:JSONObject):String {
+        if(row.optBoolean("error"))return "Error de ejecución"
+        val calls=row.optInt("calls").coerceIn(0,6)
+        val hits=row.optInt("hits").coerceIn(0,2)
+        val verdict=when{
+            hits==2->"Regla validada · 2/2"
+            row.optString("stage")=="Falló en la validación"->"Validación · $hits/2"
+            row.optString("stage").startsWith("No eligió")->"Sin validar · selección del sensor"
+            row.optString("stage").startsWith("Formato")->"Sin validar · formato de regla"
+            row.optString("stage").startsWith("La regla")->"Sin validar · calibración"
+            else->"Sin validar · selección de categoría"
+        }
+        return "$verdict · $calls "+if(calls==1)"paso" else "pasos"
+    }
+
     fun publicReport(doc:JSONObject):PublicLab {
         val id=doc.getInt("lab")
         require(id==7||id==8)
@@ -81,10 +99,15 @@ internal object Growth {
             val model=if(row.optBoolean("qwen"))"Qwen" else "Principal"
             val seconds=row.getLong("ms").coerceIn(0,3600000)/1000.0
             val score=if(id==7)listOf("Base","Con ejemplos","Recarga")[i/3]+" · caso "+(1+i%3)+
-                if(row.optBoolean("ok"))" correcto" else " incorrecto"
-            else "Validaciones "+row.optInt("hits").coerceIn(0,2)+"/2 · pasos "+row.optInt("calls").coerceIn(0,6)
-            "$model · $score · $seconds s"+if(row.optBoolean("error"))" · error" else ""
+                when{
+                    row.optBoolean("error")->" · error"
+                    row.optBoolean("ok")->" · formato correcto"
+                    row.optBoolean("valueCorrect")->" · número presente, otro formato"
+                    else->" · sin número esperado"
+                }
+            else outcome(row)
+            "$model · $score · $seconds s"
         }
-        return PublicLab("Digi 0.8.0 · Lab $id",lines.joinToString("\n"))
+        return PublicLab("Digi 0.8.1 · Lab $id",lines.joinToString("\n"))
     }
 }

@@ -416,10 +416,10 @@ internal object LocalBrain {
         val models=listOfNotNull(false.takeIf{hasModel(ctx)},true.takeIf{data!=null&&Qwen.ready(ctx)})
         if(models.isEmpty())return false
         return submit({token->
-            instinct="Laboratorio";phase=if(data==null)"Lenguaje" else "Crecimiento"
+            instinct="Laboratorio";phase="Experimentos"
             try{
-                Research.run(ctx,store(ctx),data,models,{active(token)},{unload()}){prompt,q->
-                    infer(ctx,prompt,token,96,q,if(data==null)Mode.CHAT else Mode.AGENT)
+                Research.batch(ctx,store(ctx),data,models,{active(token)},{unload()}){prompt,q,id->
+                    infer(ctx,prompt,token,96,q,if(id==7)Mode.CHAT else Mode.AGENT)
                 }
                 status="Evaluación finalizada"
             }finally{unload();instinct="En espera";phase=""}

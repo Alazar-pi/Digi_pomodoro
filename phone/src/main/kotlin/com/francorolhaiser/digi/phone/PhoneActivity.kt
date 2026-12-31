@@ -543,15 +543,35 @@ class PhoneActivity:Activity(){
     }
     private fun laboratory(){
         val s=LocalBrain.store(this)
-        val refreshers=mutableListOf<()->Unit>()
-        val seven=section(root)
-        seven.addText("Lab 7 · Lenguaje",18f,ink,true)
-        seven.addText("¿Sigue un ejemplo de estilo? Nueve respuestas a preguntas ficticias, primero sin ejemplos, luego con ellos y por último tras recargar el modelo.",14f,secondary)
-        seven.addText("Solo inferencia · El archivo .litertlm de la app no tiene un entrenador conectado. Esta prueba no modifica pesos ni usa tus mensajes.",13f,secondary)
+        val box=section(root)
+        box.addText("Experimentos",18f,ink,true)
+        box.addText("Lenguaje y orientación · Una sola sesión",15f,ink,true)
+        box.addText("Coloca la pantalla hacia arriba y gira el teléfono con cada tono. Después de cuatro mediciones se ejecutan las pruebas con los modelos instalados.",13f,secondary)
+        val result=box.addText("",14f,accent)
+        val action=box.addButton("Iniciar",true){
+            if(LocalBrain.isBusy()){
+                if(LocalBrain.phase=="Experimentos")LocalBrain.cancel()
+                return@addButton
+            }
+            if(!LocalBrain.hasModel(this)&&!Qwen.ready(this)){
+                noticeResult("Instala un modelo en Mente para comenzar.");return@addButton
+            }
+            fieldStudy=FieldStudy(this){samples->
+                if(!LocalBrain.study(this,samples.takeIf{it.isNotEmpty()}){err->
+                    noticeResult(err?:"Experimentos finalizados")
+                })noticeResult(if(samples.isEmpty()&&!LocalBrain.hasModel(this))"Sin mediciones se necesita el modelo principal." else "Modelo ocupado. Inténtalo de nuevo.")
+                labRefresh?.invoke()
+            }.also{it.start()}
+        }
+        val github=box.addButton("Exportar a GitHub"){
+            val report=runCatching{Research.report(requireNotNull(Research.snapshot(s)))}.getOrNull()
+            if(report==null)noticeResult("Faltan resultados") else LabShare.preview(this,report)
+        }
+        val local=box.addButton("Guardar localmente"){exportJson(76,"Digi-experimentos.json")}
+        box.addText("GitHub recibe un resumen público. El JSON local incluye el detalle de las pruebas. Tus preferencias privadas quedan fuera de ambos.",13f,secondary)
         val eight=section(root)
-        eight.addText("Lab 8 · Crecimiento",18f,ink,true)
-        eight.addText("El reto es reconocer la posición de la pantalla. Tomarás cuatro mediciones sobre una mesa. Cada modelo instalado recibe las dos primeras y propone una regla. Las otras dos se reservan para comprobarla.",14f,secondary)
-        eight.addText("Usa la pantalla hacia arriba, luego hacia abajo y repite. Si ambos aciertan se conserva la regla del modelo principal.",13f,secondary)
+        eight.addText("Detalles y ajustes de experimentos",17f,ink,true)
+        val seven=eight
         val inventory=eight.addText("",14f,accent)
         eight.addButton("Explorar capacidades"){
             val sm=getSystemService(android.hardware.SensorManager::class.java)
@@ -566,25 +586,10 @@ class PhoneActivity:Activity(){
                     if(i==1)"Archivos propios · notas, carpetas y ayuda\nInterfaz · tamaño y posición\nMemoria · compromisos y descanso" else "").setPositiveButton("Cerrar",null).show()
             }.show()
         }
-        for((id,box) in listOf(7 to seven,8 to eight)){
-            val key="lab$id"
-            val result=box.addText("",14f,accent)
-            val action=box.addButton(if(id==7)"Evaluar lenguaje" else "Iniciar mediciones",true){
-                if(LocalBrain.isBusy()){
-                    if(LocalBrain.instinct=="Laboratorio"&&LocalBrain.phase==(if(id==7)"Lenguaje" else "Crecimiento"))LocalBrain.cancel()
-                    return@addButton
-                }
-                if(id==7){
-                    if(!LocalBrain.study(this,null,::noticeResult))noticeResult("Instala el modelo principal o espera a que esté libre.")
-                }else if(!LocalBrain.hasModel(this)&&!Qwen.ready(this))noticeResult("Instala al menos un modelo.")
-                else{
-                    fieldStudy=FieldStudy(this){samples->
-                        if(!LocalBrain.study(this,samples,::noticeResult))noticeResult("Modelo ocupado. Repite la prueba cuando termine.")
-                    }.also{it.start()}
-                }
-            }
-            val detail=box.addButton("Ver último resultado"){
-                val doc=runCatching{org.json.JSONObject(s.text(key))}.getOrNull()?:return@addButton
+        eight.addButton("Ver último resultado"){
+            val session=Research.snapshot(s)?:return@addButton
+            val details=(7..8).joinToString("\n\n"){id->
+                val doc=session.optJSONObject("lab$id")?:return@joinToString "Lab $id · Sin datos"
                 val arr=doc.getJSONArray("results")
                 val lines=(0 until arr.length()).map{i->
                     val r=arr.getJSONObject(i)
@@ -593,26 +598,9 @@ class PhoneActivity:Activity(){
                         else (if(r.optBoolean("qwen"))"Qwen" else "Principal")+" · "+r.optString("stage")+"\n"+r.getJSONArray("trace").join(" → ")
                     item+"\n"+r.optLong("ms")+" ms · memoria del proceso "+r.optLong("pssKB")/1024+" MB"
                 }
-                AlertDialog.Builder(this).setTitle("Lab $id · Solo en este teléfono")
-                    .setMessage(lines.joinToString("\n\n").ifBlank{"Sin respuestas guardadas."}).setPositiveButton("Cerrar",null).show()
+                "Lab $id\n"+lines.joinToString("\n\n").ifBlank{"Sin respuestas guardadas."}
             }
-            val github=box.addButton("Revisar resumen para GitHub"){
-                val report=runCatching{Growth.publicReport(org.json.JSONObject(s.text(key)))}.getOrNull()
-                if(report==null)noticeResult("Faltan resultados") else LabShare.preview(this,report)
-            }
-            val local=box.addButton("Guardar informe local"){exportJson(id+69,"Digi-lab$id.json")}
-            refreshers.add{
-                val busy=LocalBrain.isBusy()
-                val running=busy&&LocalBrain.instinct=="Laboratorio"&&LocalBrain.phase==(if(id==7)"Lenguaje" else "Crecimiento")
-                action.isEnabled=!busy||running
-                action.text=if(running)"Cancelar evaluación" else if(id==7)"Evaluar lenguaje" else "Iniciar mediciones"
-                action.alpha=if(action.isEnabled)1f else .45f
-                result.text=s.text(key+"_label","Aún sin evaluar")+(if(running)"\n"+LocalBrain.status else "")
-                for(b in listOf(detail,github,local)){
-                    b.isEnabled=!running&&s.text(key).isNotBlank()
-                    b.alpha=if(b.isEnabled)1f else .45f
-                }
-            }
+            AlertDialog.Builder(this).setTitle("Última sesión · Solo en este teléfono").setMessage(details).setPositiveButton("Cerrar",null).show()
         }
         val reuse=eight.addButton("Usar habilidad guardada"){
             val rule=Growth.decode(s.text("orientation_v1"))?:return@addButton
@@ -638,13 +626,31 @@ class PhoneActivity:Activity(){
                 .setNegativeButton("Cancelar",null).setPositiveButton("Elegir ubicación"){_,_->exportJson(78,"preferencias-privadas.json")}.show()
         }
         labRefresh={
-            refreshers.forEach{it()}
+            val busy=LocalBrain.isBusy()
+            val running=busy&&LocalBrain.phase=="Experimentos"
+            val session=Research.snapshot(s)
+            val available=session!=null&&Research.hasRows(session)
+            action.isEnabled=!busy||running
+            action.text=if(running)"Cancelar" else "Iniciar"
+            for(b in listOf(github,local))b.isEnabled=!running&&available
+            for(b in listOf(action,github,local))b.alpha=if(b.isEnabled)1f else .45f
+            result.text=if(session==null)"Listo para iniciar" else {
+                val title=when{
+                    running->"En curso · "+if(session.optInt("active")==8)"Orientación" else "Lenguaje"
+                    session.optString("state")=="legacy"->"Resultados anteriores · 0.8.0"
+                    session.optString("state")=="complete"->"Sesión finalizada"
+                    else->"Sesión parcial"
+                }
+                val language=session.optJSONObject("lab7")?.optString("label")?:if(running)"Pendiente" else "Sin modelo principal o sin datos"
+                val growth=session.optJSONObject("lab8")?.optString("label")?:if(running)"Pendiente" else "Sin mediciones o sin datos"
+                "$title\n\nLenguaje\n$language\n\nOrientación\n$growth"
+            }
             preferences.text="Preferencias locales · "+s.rows("preferences",100).size
             reuse.isEnabled=s.text("orientation_v1").isNotBlank()&&!LocalBrain.isBusy()
             inventory.text=(if(LocalBrain.hasModel(this))"Principal disponible" else "Sin modelo principal")+
                 (if(Qwen.ready(this))" · Qwen disponible" else " · Sin Qwen")
         }
-        fold(seven);fold(eight,true)
+        fold(eight)
     }
     private fun agentPanel(store:BrainStore){
         val hub=AgentHub(this,store)
@@ -817,10 +823,8 @@ class PhoneActivity:Activity(){
                 val result=runCatching{
                     requireNotNull(contentResolver.openOutputStream(dest,"wt")).use{stream->
                         if(requestCode==74)Lab.file(this).inputStream().use{it.copyTo(stream)}
-                        else if(requestCode in 76..78) {
-                            val key=when(requestCode){76->"lab7";77->"lab8";else->"preferences"}
-                            stream.write(LocalBrain.store(this).text(key,"[]").toByteArray())
-                        }
+                        else if(requestCode==76)stream.write(requireNotNull(Research.snapshot(LocalBrain.store(this))).toString(2).toByteArray())
+                        else if(requestCode==78)stream.write(LocalBrain.store(this).text("preferences","[]").toByteArray())
                         else stream.write(Social.snapshot(LocalBrain.store(this),LocalBrain.needs(this).social,true).toString(2).toByteArray())
                     }
                 }

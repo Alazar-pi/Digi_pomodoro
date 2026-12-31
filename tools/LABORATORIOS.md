@@ -1,12 +1,12 @@
-# Digi 0.8.0 · Lectura de resultados
+# Digi 0.8.1 · Lectura de resultados
 
-En Mente se conserva el último informe de cada laboratorio. Guarda una copia local antes de repetir si necesitas comparar dos ejecuciones. Revisa el resumen antes de publicarlo en GitHub. Las preferencias privadas tienen una exportación separada.
+En Mente → Experimentos pulsa Iniciar. La sesión recoge las mediciones, ejecuta las pruebas disponibles y genera un único informe. Exportar a GitHub crea una incidencia con el resumen de ambas pruebas. Guardar localmente conserva el detalle en un JSON. Cada nueva ejecución reemplaza la anterior. Guarda una copia local antes de repetir si necesitas comparar dos ejecuciones. Revisa el resumen antes de publicarlo en GitHub. Las preferencias privadas tienen una exportación separada.
 
 ## Lab 8 · Crecimiento
 
-El teléfono debe permanecer quieto sobre una mesa horizontal. Sigue la secuencia de cuatro mediciones. Después de pulsar Medir hay cuatro segundos para colocarlo y cerca de dos segundos para registrar la muestra. Si cambias de aplicación durante la captura se cancela esa serie.
+El teléfono debe permanecer quieto sobre una mesa horizontal. Sigue la secuencia de cuatro mediciones. Alterna pantalla arriba, abajo, arriba y abajo. Cambia de posición con cada tono o espera unos cuatro segundos en cada posición. Si omites el sensor o pasan 90 segundos, se prueba solo el lenguaje cuando hay modelo principal. Si cambias de aplicación durante la captura se cancela esa serie.
 
-Cada modelo disponible debe elegir una rama, seleccionar un sensor y proponer una comparación entre un eje y un umbral. La app solo admite ese tipo de regla y no ejecuta texto generado. El primer par sirve para proponer la regla y el segundo par queda oculto durante la inferencia. Un fallo antes de la validación también figura como 0/2. Consulta el paso donde se detuvo. Si ambos aciertan se guarda la regla del modelo principal.
+Cada modelo disponible debe elegir una rama, seleccionar un sensor y proponer una comparación entre un eje y un umbral. La app solo admite ese tipo de regla y no ejecuta texto generado. El primer par sirve para proponer la regla y el segundo par queda oculto durante la inferencia. Un fallo antes de la validación figura como sin validar. Consulta el paso donde se detuvo. Si ambos aciertan se guarda la regla del modelo principal.
 
 Dos aciertos son una comprobación inicial. Después de descansar, usa la habilidad guardada en posiciones diferentes. Las lecturas cerca del umbral se consideran inciertas. El ensayo no demuestra que el modelo pueda inventar herramientas arbitrarias. El crecimiento espontáneo permanece en pausa.
 

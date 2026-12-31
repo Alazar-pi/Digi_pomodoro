@@ -122,7 +122,7 @@ internal object LabShare {
                     conn.outputStream.use{it.write(request)}
                     when(conn.responseCode){
                         201->JSONObject(conn.inputStream.bufferedReader().use{it.readText()}).getInt("number")
-                        401,403,404->-1
+                        401,403,404,410,422->-conn.responseCode
                         else->0
                     }
                 }finally{conn.disconnect()}
@@ -134,7 +134,14 @@ internal object LabShare {
                     .setMessage("Ya puedes consultar el informe en el repositorio.")
                     .setPositiveButton("Ver informe"){_,_->browser(a,"https://github.com/$repo/issues/$result")}
                     .setNegativeButton("Cerrar",null).show()
-                else message(a,if(result<0)"Revisa el token y el permiso de escritura de Issues." else "Sin confirmación. Revisa GitHub antes de repetir el envío.")
+                else message(a,when(result){
+                    -401->"401 · GitHub rechazó la llave. Revisa si está completa y vigente."
+                    -403->"403 · Revisa Issues → Read and write o espera si GitHub limitó los envíos."
+                    -404->"404 · Comprueba que la llave tenga acceso a Alazar-pi/Digi_pomodoro."
+                    -410->"410 · Las incidencias están desactivadas."
+                    -422->"422 · GitHub rechazó el informe. Guarda una copia local."
+                    else->"Sin confirmación. Revisa GitHub antes de repetir el envío."
+                })
             }
         }.start()
     }
