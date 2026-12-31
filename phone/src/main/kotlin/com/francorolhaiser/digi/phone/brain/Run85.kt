@@ -43,10 +43,16 @@ internal object Run85 {
         val previous=current(c)
         val h=if(resume)requireNotNull(previous) else JSONObject().put("id",System.currentTimeMillis())
             .put("version","0.8.5").put("model","Gemma 4 E2B IT").put("system",Matrix.system)
-            .put("tools",JSONObject(Matrix.actions)).put("initial",if(s.flag("gpu"))"GPU" else "CPU")
+            .put("tools",JSONObject().apply{Matrix.actions.forEach{(id,desc)->put(id,desc)}}).put("initial",if(s.flag("gpu"))"GPU" else "CPU")
             .put("next",0).put("records",0).put("total",Matrix.plan.size)
         val dir=File(folder(c),h.getLong("id").toString()).apply{mkdirs()}
         val main=h.getString("initial")
+        val blocked=mutableSetOf<String>()
+        if(resume && h.optString("state")=="running" && h.optString("loading").isNotBlank()){
+            // A driver may have killed the process during allocation. Avoid repeating that allocation.
+            blocked.add(h.optString("loading"))
+        }
+        h.remove("loading")
         var key=""
         fun persist(){save(header(c),h)}
         fun checkRun(){
@@ -128,9 +134,13 @@ internal object Run85 {
                             reset();key=""
                             checkRun()
                             val free=Metrics.snapshot(c).optLong("ramFreeMB")
-                            if(p.window>=8192&&free < (if(p.window==16384)3700L else 3000L)){
+                            if(newKey in blocked){
+                                r.put("verdict","skip").put("error","Motor no disponible")
+                                if(soak)throw Pause("Motor no disponible")
+                            }else if(p.window>=8192&&free < (if(p.window==16384)3700L else 3000L)){
                                 r.put("verdict","skip").put("error","RAM insuficiente para el ensayo")
                             }else{
+                                h.put("loading",newKey);persist()
                                 val a=SystemClock.elapsedRealtime()
                                 load(device=="GPU",p.window)
                                 r.put("loadMs",SystemClock.elapsedRealtime()-a)
@@ -140,6 +150,7 @@ internal object Run85 {
                                     r.put("warmup",warm)
                                 }
                                 key=newKey
+                                h.remove("loading");persist()
                             }
                         }
                         t=SystemClock.elapsedRealtime();cpu=android.os.Process.getElapsedCpuTime()
@@ -159,9 +170,12 @@ internal object Run85 {
                     }catch(e:Pause){throw e}
                     catch(e:Exception){
                         if(!alive())throw Pause("Cancelado")
+                        if(key.isEmpty())blocked.add(newKey)
+                        h.remove("loading")
                         r.put("verdict","technical").put("error",e.javaClass.simpleName)
                         key="";reset();errors++
                     }catch(e:LinkageError){
+                        blocked.add(newKey);h.remove("loading")
                         r.put("verdict","technical").put("error","Motor incompatible");key="";reset();errors++
                     }
                     val dt=SystemClock.elapsedRealtime()-t
@@ -178,7 +192,8 @@ internal object Run85 {
                 }while(soak&&SystemClock.elapsedRealtime()-begin<900000L)
                 if(pos==39){
                     val data=rows(c,h)
-                    val chosen=Matrix.recommendation(data,main)
+                    val alternate=if(main=="GPU")"CPU" else "GPU"
+                    val chosen=if("$main-2048" in blocked && data.any{it.optString("variant")==alternate&&it.optString("verdict")=="ok"})alternate else Matrix.recommendation(data,main)
                     h.put("chosen",chosen)
                     if(s.flag("gpu")==(main=="GPU"))s.flag("gpu",chosen=="GPU",true)
                 }
@@ -192,6 +207,7 @@ internal object Run85 {
             h.put("state","partial").put("reason",e.why)
             announce(e.why)
         }finally{
+            h.remove("loading")
             if(h.optString("state")=="running")h.put("state","partial").put("reason","Interrumpido")
             h.put("base",h.getInt("next"))
             persist()
