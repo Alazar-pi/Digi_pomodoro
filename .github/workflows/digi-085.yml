@@ -88,6 +88,7 @@ jobs:
               fun verify85(){
                   val sandbox=Context(File("trial85").apply{mkdirs()})
                   val real=BrainStore(sandbox)
+                  real.flag("gpu",true,true)
                   real.put("user_name","NO_EXPORTAR")
                   real.observeUser("Me gusta NO_EXPORTAR")
                   val before=sandbox.all.getValue("real").values.toMap()
@@ -140,7 +141,7 @@ jobs:
                   check(rows.length()>=181)
                   check((0 until rows.length()).map{rows.getJSONObject(it).getInt("pos")}.distinct().size==181)
                   check("NO_EXPORTAR" !in Run85.report(sandbox).body)
-                  check(before==sandbox.all.getValue("real").values)
+                  check(before==sandbox.all.getValue("real").values){"Changed keys "+(sandbox.all.getValue("real").values.filter{(k,v)->before[k]!=v}.keys)}
                   Usage.hit(sandbox,"Chat iniciado")
                   Usage.hit(sandbox,"NO_EXPORTAR")
                   Usage.enable(sandbox,false)
