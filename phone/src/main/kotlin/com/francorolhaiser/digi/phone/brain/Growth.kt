@@ -42,18 +42,21 @@ internal object Growth {
         require(data.isNotEmpty()&&data.values.all{it.size==4})
         val log=mutableListOf<String>()
         val goal="Averigua si la pantalla mira hacia arriba o abajo con el teléfono en reposo. "
-        fun choose(options:List<String>):String? {
+        fun choose(options:List<String>,valid:Set<String>):String? {
+            val meanings=mapOf("hardware" to "componentes físicos y sensores","memoria" to "recuerdos","documentos" to "archivos","bateria" to "nivel de carga","acelerometro" to "aceleración por eje","gravedad" to "vector gravitatorio")
+            var last=""
             repeat(2){attempt->
                 val answer=Guide.norm(ask(goal+"Elige una opción y responde solo su nombre. "+
-                    options.joinToString(", ")+if(attempt==1)". Revisa tu selección." else "")).trim('"',' ')
+                    options.joinToString(" | "){it+" ("+meanings[it]+")"}+if(attempt==1)". $last Prueba otra opción." else "")).trim('"',' ')
                 log.add(answer.take(60))
-                if(answer in options)return answer
+                if(answer in valid)return answer
+                last=if(answer in options)"La opción $answer no resolvió el objetivo." else "El formato anterior no era válido."
             }
             return null
         }
-        val branch=choose(listOf("memoria","hardware","documentos"))
+        val branch=choose(listOf("memoria","hardware","documentos"),setOf("hardware"))
         if(branch!="hardware")return Result(null,0,"No encontró la sección de hardware",log)
-        val sensor=choose(data.keys.toList()+"bateria")
+        val sensor=choose(data.keys.toList()+"bateria",data.keys)
         val v=sensor?.let{data[it]}?:return Result(null,0,"No eligió un sensor de movimiento disponible",log)
         var feedback=""
         repeat(2){
@@ -101,6 +104,11 @@ internal object Growth {
             val score=if(id==7)listOf("Base","Con ejemplos","Recarga")[i/3]+" · caso "+(1+i%3)+
                 when{
                     row.optBoolean("error")->" · error"
+                    row.has("math")->" · "+when(row.optString("math")){
+                        "correct"->"correcto"
+                        "wrong"->"incorrecto"
+                        else->"ambiguo"
+                    }+if(row.optBoolean("format"))" · LUZ" else ""
                     row.optBoolean("ok")->" · formato correcto"
                     row.optBoolean("valueCorrect")->" · número presente, otro formato"
                     else->" · sin número esperado"

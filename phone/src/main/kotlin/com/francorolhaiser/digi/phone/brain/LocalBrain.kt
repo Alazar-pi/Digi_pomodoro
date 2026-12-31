@@ -91,7 +91,7 @@ internal object LocalBrain {
     fun hasModel(c:Context)=model(c).isFile&&model(c).length()>1024
     fun modelSize(c:Context)=model(c).takeIf{it.isFile}?.length()?:0L
     fun isBusy()=busy.get()
-    @Synchronized fun store(c:Context):BrainStore = cachedStore?:BrainStore(c.applicationContext).also{cachedStore=it}
+    @Synchronized fun store(c:Context):BrainStore = cachedStore?:BrainStore(c.applicationContext).also{it.flag("learning",false,true);cachedStore=it}
     private fun started(s:BrainStore):Long{
         val time=s.long("needs_since")
         if(time>0)return time
@@ -212,8 +212,6 @@ internal object LocalBrain {
         val tools=AgentTools(ctx,s)
         val history=mutableListOf<String>()
         var native=!qwen
-        val adapted=qwen&&TrainWeights.ready(ctx)&&AndroidLearning.version(s)>0
-        var suggested=-1
         fun publish(state:String){
             s.put("work","$who · $state\nObjetivo: $goal\nPlan: ${task.step}/${expected.size} pasos · ${task.attempts}/${task.limit} intentos\n"+history.joinToString("\n"))
         }
@@ -226,12 +224,7 @@ internal object LocalBrain {
                 var args=JSONObject()
                 var valid=false
                 val observation=try{
-                    if(adapted&&suggested!=task.step){
-                        suggested=task.step;source="Qwen LoRA r"+AndroidLearning.version(s)
-                        unload()
-                        id=AndroidLearning.choose(ctx,s,index*2+task.step)
-                        if(id=="recuerdos")args.put("consulta","exploración")
-                    }else if(native){
+                    if(native){
                         try{
                             val runtime=runtime(ctx,model(ctx))
                             val cfg=ConversationConfig(systemInstruction=Contents.of("Selecciona una herramienta por turno. Usa solo las funciones disponibles."),
@@ -253,9 +246,7 @@ internal object LocalBrain {
                     "Resultado: $value"
                 }catch(e:Exception){"Error: "+(e.message?:"acción inválida").take(180)}
                 check(active(token)){"Cancelado"}
-                val previousStep=task.step
                 val accepted=task.accept(id,valid)
-                if(accepted&&s.flag("learning",true))AndroidLearning.record(s,index,previousStep,id)
                 history.add("${task.attempts}. $source $id · "+(if(accepted)"confirmado" else "corrige el paso pendiente")+" · $observation")
                 publish("En curso")
             }
@@ -411,15 +402,16 @@ internal object LocalBrain {
         return try{send(engine,cfg,req.input,token).also{count=it.second}}
             finally{if(!Lab.running.get())Metrics.record(ctx,"chat",start,up,count)}
     }
-    fun study(c:Context,data:Map<String,List<Growth.Vector>>?,done:(String?)->Unit):Boolean{
+    fun study(c:Context,data:Map<String,List<Growth.Vector>>?,notify:()->Unit,done:(String?)->Unit):Boolean{
         val ctx=c.applicationContext
-        val models=listOfNotNull(false.takeIf{hasModel(ctx)},true.takeIf{data!=null&&Qwen.ready(ctx)})
+        val models=listOfNotNull(false.takeIf{hasModel(ctx)},true.takeIf{Qwen.ready(ctx)})
         if(models.isEmpty())return false
+        Lab.total=AgentBench.total(models.size)+(if(false in models)9 else 0)+(if(data==null)0 else models.size)
         return submit({token->
             instinct="Laboratorio";phase="Experimentos"
             try{
-                Research.batch(ctx,store(ctx),data,models,{active(token)},{unload()}){prompt,q,id->
-                    infer(ctx,prompt,token,96,q,if(id==7)Mode.CHAT else Mode.AGENT)
+                Research.batch(ctx,store(ctx),data,models,{active(token)&& !Lab.cancel},{unload()},notify){prompt,q,id->
+                    infer(ctx,prompt,token,if(id==9)64 else 96,q,if(id==7)Mode.CHAT else Mode.AGENT)
                 }
                 status="Evaluación finalizada"
             }finally{unload();instinct="En espera";phase=""}
@@ -534,11 +526,10 @@ internal object LocalBrain {
         if(!s.flag("enabled")||stopped||busy.get())return false
         val now=System.currentTimeMillis()
         Social.expire(s)
-        val training=AndroidLearning.due(ctx,s)
         if(s.text("invite").isNotBlank()&&now-s.long("invite_at")>15*Needs.MINUTE){
             s.put("invite","");s.diary("Sociabilidad","Invitación vencida sin respuesta.")
         }
-        if(!training&&(RestCycle.running))return false
+        if(RestCycle.running)return false
         if(!force&&now-s.long("last_tick")<180_000)return false
         val pm=ctx.getSystemService(android.os.PowerManager::class.java)
         val bg=s.flag("background",true)&&com.francorolhaiser.digi.phone.FloatingDigiService.running&&!pm.isPowerSaveMode&&((battery?:0)>15||charging==true)
@@ -549,7 +540,7 @@ internal object LocalBrain {
         val allowChat=now>=s.long("quiet_until")&&screen&&!quiet&&s.flag("social")&&hasModel(ctx)&&s.text("invite").isBlank()&&
             now-s.long("invite_at")>=90*Needs.MINUTE
         val allowExplore=false
-        val d=if(training)Instinct.CONSERVACION else levels.choose(allowChat,allowExplore,screen||bgSafe||quiet,force)?:return false
+        val d=levels.choose(allowChat,allowExplore,screen||bgSafe||quiet,force)?:return false
         val accepted=submit({token->
             s.putLong("last_tick",now);instinct=d.name;phase="Observar"
             when(d){
@@ -585,8 +576,6 @@ internal object LocalBrain {
                 settleMemory(s,token)
                 s.diary("Conservación","Memoria consolidada y contexto activo vacío.")
             },{
-                check(active(token)){"Descanso cancelado"}
-                AndroidLearning.sleep(ctx,s,{active(token)}){phase="Entrenar";status=it}
                 check(active(token)){"Descanso cancelado"}
             })
             status="Despierto · recuerdos guardados"

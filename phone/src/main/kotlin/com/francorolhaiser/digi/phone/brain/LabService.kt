@@ -12,7 +12,7 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal object Lab {
-    val total=Trials.total
+    @Volatile var total=Trials.total
     val running=AtomicBoolean(false)
     @Volatile var cancel=false
     @Volatile var label=""
@@ -49,7 +49,17 @@ class LabService:Service(){
             nm.createNotificationChannel(NotificationChannel("lab","Laboratorio cognitivo",NotificationManager.IMPORTANCE_LOW))
             startForeground(742,note())
             lock=getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Digi:Lab").apply{acquire(3600000L)}
-            if(!LocalBrain.lab(applicationContext,{runCatching{nm.notify(742,note())}},{err->
+            val samples=intent?.getStringExtra("samples")?.let{raw->
+                val doc=JSONObject(raw)
+                doc.keys().asSequence().associateWith{key->
+                    val a=doc.getJSONArray(key)
+                    List(4){i->val v=a.getJSONArray(i);Growth.Vector(v.getDouble(0),v.getDouble(1),v.getDouble(2))}
+                }
+            }
+            var last=-1
+            if(!LocalBrain.study(applicationContext,samples,{
+                if(last!=Lab.count){last=Lab.count;runCatching{nm.notify(742,note())}}
+            },{err->
                     if(err!=null)Lab.label="Evaluación detenida · "+err
                     stopSelf()
                 })){Lab.label="Modelo ausente u ocupado";stopSelf()}

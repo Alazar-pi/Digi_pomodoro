@@ -440,7 +440,7 @@ class PhoneActivity:Activity(){
         val c=this@PhoneActivity
         val box=section(root)
         box.addText("Biblioteca de modelos",19f,ink,true)
-        box.addText("Para conversar instala Gemma. Los otros dos archivos son opcionales.",14f,secondary)
+        box.addText("Para conversar instala Gemma. Para comparar agentes instala también Qwen.",14f,secondary)
         box.addView(Switch(c).apply{
             text="Solo Wi-Fi";minHeight=dp(48);setTextColor(ink);isChecked=wifi(c)
             setOnCheckedChangeListener{_,on->
@@ -450,7 +450,11 @@ class PhoneActivity:Activity(){
         })
         box.addText("Al desactivar «Solo Wi-Fi» se permiten datos móviles. Las descargas iniciadas en 0.6 siguen bajo control de Android.",12f,secondary)
         for((i,t) in all.withIndex()){
-            box.addText(listOf("Gemma 4 E2B   /   Conversar","Qwen3 0.6B   /   Explorar","Qwen3 LoRA   /   Aprender")[i],16f,ink,true)
+            if(i==2){
+                if(t.running(c))t.pause(c)
+                if(t.id(c)<=0)continue
+            }
+            box.addText(listOf("Gemma 4 E2B   /   Conversar","Qwen3 0.6B   /   Explorar","Qwen3 LoRA · En pausa")[i],16f,ink,true)
             val detail=box.addText("",13f,secondary)
             val bar=ProgressBar(c,null,android.R.attr.progressBarStyleHorizontal).apply{
                 max=100;progressTintList=android.content.res.ColorStateList.valueOf(listOf(accent,0xff79a8ff.toInt(),0xffb59aff.toInt())[i])
@@ -489,6 +493,23 @@ class PhoneActivity:Activity(){
                 act.text=when{old->"Cancelar";t.running(c)->"Pausar";bytes==t.size->"Verificar";bytes>0->"Reanudar";else->"Descargar"}
                 clear.visibility=if(!ready&&!old&&!t.running(c)&&bytes>0)View.VISIBLE else View.GONE
             }
+        }
+        box.addText("Gemma 4 E2B   /   LoRA inicial",16f,ink,true)
+        box.addText("Adaptador de rango 4 para el entrenador externo de Digi. Es opcional y aún no tiene aprendizaje. No se aplica al chat de Android.",13f,secondary)
+        val loraInfo=box.addText("",13f,secondary)
+        val loraButton=box.addButton("Descargar LoRA de Gemma"){
+            if(GemmaAdapter.ready(c)){
+                startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{
+                    type="application/octet-stream";addCategory(Intent.CATEGORY_OPENABLE)
+                    putExtra(Intent.EXTRA_TITLE,GemmaAdapter.name)
+                },83)
+            }else GemmaAdapter.download(c,wifi(c))
+        }
+        modelUpdates.add{
+            val saved=GemmaAdapter.ready(c)
+            loraInfo.text="2,69 MB · "+if(saved)"Preparado · sin entrenar" else GemmaAdapter.status
+            loraButton.isEnabled=!GemmaAdapter.downloading()
+            loraButton.text=if(saved)"Guardar copia del adaptador" else "Descargar LoRA de Gemma"
         }
         box.addButton("Exportar modelo instalado"){
             val installed=all.filter{it.installed(c)}
@@ -545,8 +566,8 @@ class PhoneActivity:Activity(){
         val s=LocalBrain.store(this)
         val box=section(root)
         box.addText("Experimentos",18f,ink,true)
-        box.addText("Lenguaje y orientación · Una sola sesión",15f,ink,true)
-        box.addText("Coloca la pantalla hacia arriba y gira el teléfono con cada tono. Después de cuatro mediciones se ejecutan las pruebas con los modelos instalados.",13f,secondary)
+        box.addText("Lenguaje, orientación y agentes",15f,ink,true)
+        box.addText("Hasta 108 casos de herramientas simuladas con ambos modelos. Puede tardar varios minutos. Comienza con la pantalla hacia arriba y gira al oír cada tono. Puedes omitir orientación sin perder las otras pruebas.",13f,secondary)
         val result=box.addText("",14f,accent)
         val action=box.addButton("Iniciar",true){
             if(LocalBrain.isBusy()){
@@ -557,9 +578,13 @@ class PhoneActivity:Activity(){
                 noticeResult("Instala un modelo en Mente para comenzar.");return@addButton
             }
             fieldStudy=FieldStudy(this){samples->
-                if(!LocalBrain.study(this,samples.takeIf{it.isNotEmpty()}){err->
-                    noticeResult(err?:"Experimentos finalizados")
-                })noticeResult(if(samples.isEmpty()&&!LocalBrain.hasModel(this))"Sin mediciones se necesita el modelo principal." else "Modelo ocupado. Inténtalo de nuevo.")
+                val start=Intent(this,LabService::class.java)
+                if(samples.isNotEmpty()){
+                    val data=org.json.JSONObject()
+                    samples.forEach{(k,v)->data.put(k,org.json.JSONArray(v.map{listOf(it.x,it.y,it.z)}))}
+                    start.putExtra("samples",data.toString())
+                }
+                runCatching{startForegroundService(start)}.onFailure{noticeResult("No se pudo iniciar el laboratorio")}
                 labRefresh?.invoke()
             }.also{it.start()}
         }
@@ -588,8 +613,9 @@ class PhoneActivity:Activity(){
         }
         eight.addButton("Ver último resultado"){
             val session=Research.snapshot(s)?:return@addButton
-            val details=(7..8).joinToString("\n\n"){id->
+            val details=(7..(if(session.has("lab9"))9 else 8)).joinToString("\n\n"){id->
                 val doc=session.optJSONObject("lab$id")?:return@joinToString "Lab $id · Sin datos"
+                if(id==9)return@joinToString "Agentes\n"+AgentBench.summary(doc,true)+"\nLas respuestas y consignas de cada caso están en el JSON local."
                 val arr=doc.getJSONArray("results")
                 val lines=(0 until arr.length()).map{i->
                     val r=arr.getJSONObject(i)
@@ -636,14 +662,16 @@ class PhoneActivity:Activity(){
             for(b in listOf(action,github,local))b.alpha=if(b.isEnabled)1f else .45f
             result.text=if(session==null)"Listo para iniciar" else {
                 val title=when{
-                    running->"En curso · "+if(session.optInt("active")==8)"Orientación" else "Lenguaje"
+                    running->"En curso · "+Lab.count+"/"+Lab.total+" · "+when(session.optInt("active")){9->"Agentes";8->"Orientación";else->"Lenguaje"}
                     session.optString("state")=="legacy"->"Resultados anteriores · 0.8.0"
                     session.optString("state")=="complete"->"Sesión finalizada"
                     else->"Sesión parcial"
                 }
                 val language=session.optJSONObject("lab7")?.optString("label")?:if(running)"Pendiente" else "Sin modelo principal o sin datos"
                 val growth=session.optJSONObject("lab8")?.optString("label")?:if(running)"Pendiente" else "Sin mediciones o sin datos"
-                "$title\n\nLenguaje\n$language\n\nOrientación\n$growth"
+                val agents=session.optJSONObject("lab9")?.optString("label")?:if(running)"Pendiente" else "Sin datos"
+                val end=if(!running&&Lab.label.startsWith("Evaluación detenida"))"\n"+Lab.label else ""
+                "$title$end\n\nAgentes\n$agents\n\nLenguaje\n$language\n\nOrientación\n$growth"
             }
             preferences.text="Preferencias locales · "+s.rows("preferences",100).size
             reuse.isEnabled=s.text("orientation_v1").isNotBlank()&&!LocalBrain.isBusy()
@@ -775,13 +803,8 @@ class PhoneActivity:Activity(){
         }
         instincts.addButton("Dormir ahora"){if(!LocalBrain.manualSleep(this,::noticeResult))Toast.makeText(this,"Cerebro ocupado",Toast.LENGTH_SHORT).show()}
         val learning=section(root);learning.addText("Aprendizaje durante el descanso",18f,ink,true)
-        learning.addText("Qwen3 LoRA experimental · ARM64. Entrena la selección de herramientas sobre pasos verificados. Usa pesos SafeTensors independientes de Qwen LiteRT. El chat utiliza solo el modelo principal.",13f,secondary)
-        val train=Switch(this).apply{text="Aprender herramientas";setTextColor(ink);isChecked=store.flag("learning",true)
-            setOnCheckedChangeListener{_,on->store.flag("learning",on,true);refreshBrain()}}
-        learning.addView(train)
+        learning.addText("Entrenamiento de Qwen en pausa. Se conserva la revisión anterior. Las pruebas usan los modelos sin adaptadores. El descanso sigue consolidando recuerdos.",14f,secondary)
         brainLearning=learning.addText("",14f,secondary)
-        learning.addText("Las herramientas se entrenan con procedimientos verificados. Actualiza durante el descanso al cargar, con batería ≥30%, temperatura normal y más de 3,9 GB de RAM disponible. El dispositivo conserva la versión anterior si la evaluación falla.",13f,secondary)
-        learning.addButton("Restaurar pesos anteriores"){if(LocalBrain.rollbackLearning(this))refreshBrain() else Toast.makeText(this,"Sin checkpoint anterior o cerebro ocupado.",Toast.LENGTH_SHORT).show()}
         val style=section(root)
         style.addText("Personalidad · experimental",18f,ink,true)
         style.addText("En pausa. El modelo de chat responde directamente. Se conservan los ejemplos y ajustes anteriores.",13f,secondary)
@@ -832,6 +855,16 @@ class PhoneActivity:Activity(){
             }.start()
             return
         }
+        if(requestCode==83&&resultCode==RESULT_OK)data?.data?.let{uri->
+            Thread{
+                val result=runCatching{
+                    requireNotNull(contentResolver.openOutputStream(uri,"wt")).use{out->
+                        GemmaAdapter.file(applicationContext).inputStream().use{check(it.copyTo(out)==GemmaAdapter.bytes)}
+                    }
+                }
+                runOnUiThread{noticeResult(if(result.isSuccess)"Adaptador exportado" else "No se pudo exportar")}
+            }.start()
+        }
         if(requestCode in 80..82&&resultCode==RESULT_OK)data?.data?.let{uri->
             val model=LibraryModels.all[requestCode-80]
             Toast.makeText(this,"Exportando. Mantén Digi abierto hasta terminar.",Toast.LENGTH_LONG).show()
@@ -879,12 +912,7 @@ class PhoneActivity:Activity(){
             val current=LocalBrain.modelLabel(this).substringBefore(" · ")
             "$current · "+(LocalBrain.modelSize(this)/1_000_000)+" MB\n"+if(LocalBrain.isBusy())LocalBrain.status else "Instalado para conversar sin conexión."
         }else LocalBrain.downloadStatus.ifBlank{"Descarga Gemma en Biblioteca de modelos para iniciar el chat."}
-        if(::brainLearning.isInitialized)brainLearning.text=(if(TrainWeights.ready(this))"Pesos verificados" else LocalBrain.trainStatus.ifBlank{TrainWeights.message(this).ifBlank{"Faltan pesos"}})+"\nQwen LoRA · revisión "+AndroidLearning.version(s)+" · Experiencias verificadas: "+AndroidLearning.samples(s).size+
-            "\n"+s.text("q_status","Aún no entrenado")
-        if(::brainLearning.isInitialized){
-            val count=s.rows("styles").size
-            brainLearning.append("\nEstilo en pausa · "+count+" ejemplos guardados")
-        }
+        if(::brainLearning.isInitialized)brainLearning.text="Qwen · revisión guardada "+AndroidLearning.version(s)+" · Entrenamiento desactivado"
         brainInvite.text=s.text("invite").ifBlank{"Sin invitación pendiente."}
         brainDiary.text=LabText.events(s,20).joinToString("\n\n"){LabText.event(it)}.ifBlank{"Aún no hay experiencias registradas."}
     }
@@ -961,7 +989,7 @@ class PhoneActivity:Activity(){
         updateStatus?.let{it.text=AppUpdates.status;it.visibility=if(it.text.isBlank())View.GONE else View.VISIBLE}
         LocalBrain.refreshDownload(this)
         val state=LocalBrain.presence(this)
-        subtitle.text=state.title+"   ·   "+when{LocalBrain.loaded(this)->"Modelo en memoria";LocalBrain.hasModel(this)->"Modelo local";else->"Configurar chat"}
+        subtitle.text=state.title+"   ·   v"+subtitle.tag
         when(tab){
             0->{if(!::status.isInitialized)return
                 status.text=if(FloatingDigiService.running)"Activo · personaje flotante" else "Detenido"
