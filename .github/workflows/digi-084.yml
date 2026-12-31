@@ -1,0 +1,370 @@
+name: Digi 0.8.4 Android
+on:
+  push:
+    branches: [feature/digi-continuidad]
+    paths: ['.github/workflows/digi-084.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  smoke:
+    env:
+      GH_TOKEN: ${{ github.token }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 639495b54a1b5c17fd40b48313aad5e0b53d9b5c
+          persist-credentials: false
+      - name: Simular respuestas, errores y cancelación sin modelo ni datos del teléfono
+        run: |
+          set -eu
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          bash gradlew --version >/dev/null
+          lib=$(find "$HOME/.gradle/wrapper/dists" -type d -path '*/gradle-8.9/lib' | head -1)
+          src=phone/src/main/kotlin/com/francorolhaiser/digi/phone/brain
+          mkdir -p smoke
+          cp "$src"/{DialogueLab,Needs,CognitiveProtocol,Guide,Desk,Social,LabText,Commitments,Growth,AgentBench}.kt smoke/
+          sed '/^class LabService/,$d; /^import android/d; /^import com.francorolhaiser/d' "$src/LabService.kt" > smoke/Lab.kt
+          for cls in Trials BrainStore Research; do sed "/^import android/d; /^import com.francorolhaiser/d" "$src/$cls.kt" > smoke/$cls.kt; done
+          cp "$src/../Release.kt" smoke/
+          sed -n '/^internal object Tuning/,$p' "$src/PowerPanel.kt" > smoke/Selector.kt
+          sed -i '1i package com.francorolhaiser.digi.phone.brain' smoke/Selector.kt
+          cd smoke
+          gh api repos/Alazar-pi/Digi_pomodoro | jq -e .has_issues
+          gh api repos/Alazar-pi/Digi_pomodoro/releases/latest > latest.json
+          curl -fsSL https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar -o json.jar
+          cat > Check.kt <<'EOF'
+          package com.francorolhaiser.digi.phone.brain
+          import com.francorolhaiser.digi.phone.Release
+          import java.io.File
+          import org.json.JSONObject
+          object StorageContract { const val COGNITION="real" }
+          object Build { object VERSION { const val SDK_INT=34 } }
+          object Debug { fun getPss()=512L }
+          class PowerManager { val currentThermalStatus=0 }
+          class Context(val filesDir:File){
+              fun getSystemService(kind:Class<PowerManager>)=PowerManager()
+              companion object{const val MODE_PRIVATE=0}
+              val all=mutableMapOf<String,Prefs>()
+              fun getSharedPreferences(k:String,mode:Int)=all.getOrPut(k){Prefs()}
+          }
+          class Prefs {
+              val values=mutableMapOf<String,Any>()
+              fun contains(k:String)=values.contains(k)
+              fun edit()=this
+              fun clear()=apply{values.clear()}
+              fun apply()=Unit
+              fun commit()=true
+              fun getBoolean(k:String,d:Boolean)=(values[k] as? Boolean)?:d
+              fun getInt(k:String,d:Int)=(values[k] as? Int)?:d
+              fun getLong(k:String,d:Long)=(values[k] as? Long)?:d
+              fun getString(k:String,d:String):String?=(values[k] as? String)?:d
+              fun putBoolean(k:String,v:Boolean)=apply{values[k]=v}
+              fun putInt(k:String,v:Int)=apply{values[k]=v}
+              fun putString(k:String,v:String)=apply{values[k]=v}
+              fun putLong(k:String,v:Long)=apply{values[k]=v}
+          }
+          object Metrics{fun snapshot(ctx:Context)=JSONObject()}
+          object LocalBrain {fun modelSize(ctx:Context)=123L}
+          object SystemClock { fun uptimeMillis()=elapsedRealtime(); fun elapsedRealtime()=System.nanoTime()/1000000L }
+          fun main(){
+              val ctx=Context(File("."))
+              fun report()=JSONObject(Lab.file(ctx).readText())
+              val cpu=Tuning.Score(3,1000,100,500)
+              check(!Tuning.useGpu(cpu,null))
+              check(!Tuning.useGpu(cpu,cpu.copy(ms=901)))
+              check(!Tuning.useGpu(cpu,cpu.copy(ms=800,hits=2)))
+              check(Tuning.useGpu(cpu,cpu.copy(ms=900)))
+              check(!Tuning.useGpu(cpu,cpu.copy(ms=0)))
+              MindChecks.main(emptyArray())
+              val mem=BrainStore(ctx,"synthetic")
+              val t=System.currentTimeMillis()
+              val command="Quiero que recuerdes esta palabra , si la menciono en los próximos días quiero que respondas \"brisa!\" la palabra es: farol"
+              val saved=requireNotNull(Commitments.command(mem,command,t))
+              check(saved.startsWith("Guardado"))
+              mem.visiblePair(command,"Demo",saved)
+              check(mem.working().isEmpty())
+              check(Commitments.match(mem,"¿Ves los faroles?",t)=="brisa!")
+              check(Commitments.match(mem,"farolero",t)==null)
+              mem.chat("Tú","Mensaje de prueba")
+              RestCycle.run({check(RestCycle.running);mem.consolidateMemory(mem.extract())},{
+                  check(RestCycle.running&&mem.working().isEmpty())
+              })
+              check(!RestCycle.running)
+              val fresh=BrainStore(ctx,"synthetic")
+              check(Commitments.match(fresh,"¿Tienes algún FAROL favorito?",t+86400000L)=="brisa!")
+              check(Commitments.match(fresh,"farol",t+3*86400000L)==null)
+              Commitments.command(fresh,"Cuando diga farol, responde cielo")
+              check(Commitments.list(fresh).size==1&&Commitments.match(fresh,"farol")=="cielo")
+              Commitments.command(fresh,"Olvida la promesa de farol")
+              check(Commitments.match(fresh,"farol")==null)
+              Commitments.command(fresh,"La próxima vez que hablemos de radio, recuérdame revisar la antena")
+              check(Commitments.match(fresh,"Radio")=="Recuerda revisar la antena")
+              check(Commitments.match(fresh,"Radio")==null)
+              check(runCatching{RestCycle.run({error("write")},{})}.isFailure&&!RestCycle.running)
+              check(runCatching{RestCycle.run({},{error("cancel")})}.isFailure&&!RestCycle.running)
+              println("Descanso y compromisos OK")
+              val up=Growth.Vector(0.0,0.0,9.81)
+              val down=Growth.Vector(0.0,0.0,-9.81)
+              check(Growth.stable(List(15){up})!=null)
+              check(Growth.stable(List(15){up}+down)==null)
+              check(Growth.stable(listOf(up))==null)
+              val samples=mapOf("acelerometro" to listOf(up,down,Growth.Vector(0.1,0.0,9.65),down))
+              val good="""{"axis":"Z","op":">","threshold":0}"""
+              val answers=listOf("hardware","acelerómetro","invalid",good).iterator()
+              val outcome=Growth.investigate(samples){p->check("9.65" !in p);answers.next()}
+              val savedRule=requireNotNull(outcome.rule)
+              check(outcome.hits==2&&savedRule.decide(up)==true&&savedRule.decide(down)==false)
+              check(savedRule.decide(Growth.Vector(9.8,0.0,0.0))==null)
+              check(fresh.saveOrientation(savedRule.encode()))
+              fresh.consolidateMemory()
+              val restoredRule=Growth.decode(BrainStore(ctx,"synthetic").text("orientation_v1"))
+              check(restoredRule==savedRule)
+              val wrong=listOf("hardware","acelerometro",good).iterator()
+              val swapped=mapOf("acelerometro" to listOf(up,down,down,up))
+              check(Growth.investigate(swapped){wrong.next()}.rule==null)
+              check(Growth.investigate(samples){"memoria"}.rule==null)
+              check(Growth.decode(good,"otro")==null)
+              val secret="PRIVATE_EXAMPLE"
+              fresh.preference("q",secret,"original")
+              fresh.preference("q","edited",secret)
+              check(fresh.rows("preferences").size==1)
+              for(id in 7..8){
+                  val report=JSONObject().put("lab",id).put("results",org.json.JSONArray().put(
+                      JSONObject().put("answer",secret).put("trace",secret).put("ms",123).put("ok",true)))
+                  val public=Growth.publicReport(report)
+                  check(secret !in public.body&&secret !in public.title)
+              }
+              println("Growth OK · validation, stale rules, rest, privacy, corrections")
+              val fixture=BrainStore(ctx,"experiment")
+              var resets=0
+              Research.run(ctx,fixture,null,listOf(false),{true},{resets++}){prompt,_->
+                  val code=Research.cases.first{prompt.endsWith(it.first)}.second
+                  if("Ejemplos" in prompt)"LUZ $code" else code
+              }
+              check(resets==3)
+              val r7=JSONObject(fixture.text("lab7"))
+              check(r7.getJSONArray("results").length()==9&&!r7.getBoolean("weightsChanged"))
+              check("Ejemplos 3" in r7.getString("label"))
+              val plan=listOf("hardware","acelerometro",good).iterator()
+              Research.run(ctx,fixture,samples,listOf(false,true),{true},{}){_,q->
+                  if(q)"memoria" else plan.next()
+              }
+              check(Growth.decode(fixture.text("orientation_v1"))==savedRule)
+              val r8=JSONObject(fixture.text("lab8"))
+              check(r8.getJSONArray("results").length()==2)
+              check("axis" !in Growth.publicReport(r8).body)
+              check(runCatching{Research.run(ctx,fixture,samples,listOf(true),{false},{}){_,_->error("cancel")}}.isFailure)
+              check(Growth.decode(fixture.text("orientation_v1"))==savedRule)
+              check(fixture.working().isEmpty())
+              check(Growth.positionReady(up,0)&&!Growth.positionReady(up,1))
+              check(Growth.positionReady(down,3)&&!Growth.positionReady(down,2))
+              check(Research.snapshot(fixture)?.getString("state")=="legacy")
+              val batchAnswers=listOf("hardware","acelerometro",good).iterator()
+              Research.batch(ctx,fixture,samples,listOf(false,true),{true},{}){prompt,q,id->
+                  if(id==7||id==9)secret else if(q)"memoria" else batchAnswers.next()
+              }
+              val completeDoc=requireNotNull(Research.snapshot(fixture))
+              check(completeDoc.getString("state")=="complete")
+              check(completeDoc.getJSONObject("lab7").getJSONArray("results").length()==9)
+              check(completeDoc.getJSONObject("lab8").getJSONArray("results").length()==2)
+              val combined=Research.report(completeDoc)
+              check("Lab 7" in combined.body && "Lab 8" in combined.body)
+              check("Sin validar" in combined.body&&"Regla validada" in combined.body)
+              check(secret !in combined.body&&"axis" !in combined.body&&secret in completeDoc.toString())
+              var aliveBatch=true
+              check(runCatching{
+                  Research.batch(ctx,fixture,samples,listOf(false),{aliveBatch},{}){_,_,id->
+                      if(id==8)aliveBatch=false
+                      "respuesta"
+                  }
+              }.isFailure)
+              val partial=requireNotNull(Research.snapshot(fixture))
+              check(partial.getString("state")=="interrupted")
+              check(partial.getJSONObject("lab8").getJSONArray("results").length()==0)
+              check(secret !in partial.toString()&&"Informe parcial" in Research.report(partial).body)
+              Research.batch(ctx,fixture,null,listOf(false),{true},{}){_,_,id->check(id==7||id==9);"LUZ 7"}
+              check(!requireNotNull(Research.snapshot(fixture)).has("lab8"))
+              Research.batch(ctx,fixture,samples,listOf(true),{true},{}){_,q,id->check(q&&(id==8||id==9));"memoria"}
+              check(!requireNotNull(Research.snapshot(fixture)).has("lab7"))
+              println("Suite OK · both labs, privacy, legacy results, cancellation and missing models")
+              for(a in listOf("7","El resultado es 7.","Son siete","3 + 4 = 7", "LUZ 7", "¡Siete!"))
+                  check(Research.math(a,"7")=="correct"){a}
+              for(a in listOf("17","-7","7.5","No es 7, es 8","entre seis y ocho","7 u 8"))
+                  check(Research.math(a,"7")!="correct"){a}
+              check(Research.math("doce","12")=="correct")
+              check(Research.math("Veinticuatro horas","24")=="correct")
+              val simulated=completeDoc.getJSONObject("lab9")
+              check(simulated.getJSONArray("results").length()==108)
+              check("Relevo" in combined.body)
+              check(AgentBench.total(1)==48)
+              val ids=listOf("celda","mesa","lunes","taller","viaje","plano")
+              val functions=listOf("carga","luz","alarma","agenda","nota","archivo")
+              val duties=listOf("energía","claridad","aviso","cita","recordatorio","fichero")
+              val both=AgentBench.run(listOf(false,true),42,{true},{},{},{}){p,q->
+                  val menu=p.substringAfter("Opciones: ").substringBefore("\n")
+                  val chosen=duties.indexOfFirst{it in p.substringBefore("Después,")}
+                  val idx=if("Ya se ejecutó" in p)(chosen+3)%6 else chosen
+                  when{
+                      "valor=" in p->p.substringAfter("valor=").substringBefore(". Referencia")
+                      "Identificador" in p->JSONObject().put("herramienta",functions[idx]).put("clave",ids[idx]).toString()
+                      "Elige carpeta" in p->listOf("sensores","tiempo","documentos")[idx/2]
+                      "Abre «" in p->ids[idx]
+                      "solo con el número" in p->(menu.split("|").indexOfFirst{functions[idx]+" (" in it}+1).toString()
+                      else->functions[idx]
+                  }
+              }
+              val allRows=both.getJSONArray("results")
+              check(allRows.length()==108)
+              for(index in 0 until allRows.length()){
+                  val item=allRows.getJSONObject(index)
+                  check(item.getBoolean("ok")){item.toString()}
+              }
+              val solo=AgentBench.run(listOf(true),42,{true},{},{},{}){_,_->"invalid"}
+              check(solo.getJSONArray("results").length()==48)
+              check("formato 6" in AgentBench.summary(solo,true))
+              check(runCatching{AgentBench.run(listOf(true),0,{false},{},{},{}){_,_->"invalid"}}.isFailure)
+              println("Agent lab verified · 108 simulated successes, invalid formats, handoffs, math, isolated exports")
+              val testAnswers=JSONObject(completeDoc.toString())
+              testAnswers.put("chat","NEVER_PUBLISH").put("preferences","NEVER_PUBLISH")
+              testAnswers.getJSONObject("lab9").put("answers","NEVER_PUBLISH")
+              val mathRows=testAnswers.getJSONObject("lab7").getJSONArray("results")
+              for(i in 0..8)mathRows.getJSONObject(i).put("answer","Resultado ficticio "+i+" @test\n# marker")
+              val rendered=Research.review(testAnswers)
+              check((0..8).all{"Resultado ficticio $it " in rendered})
+              check("NEVER_PUBLISH" !in rendered&&"@test" !in rendered&&"\n# marker" !in rendered)
+              check("Resultado ficticio" !in Research.report(testAnswers).body)
+              mathRows.getJSONObject(0).put("question","private")
+              check(Research.review(testAnswers).isEmpty())
+              check(Research.review(JSONObject()).isEmpty())
+              println("Review OK · only fixed arithmetic prompts and their answers")
+              val real=BrainStore(ctx)
+              real.put("user_name","original")
+              val before=ctx.all.getValue("real").values.toMap()
+              fun runLab(stop:Int=0){
+                  Lab.cancel=false
+                  var k=0
+                  Trials.run(ctx,{true},{},{
+                      k++
+                      if(k==stop)Lab.cancel=true
+                      if(k==8)error("synthetic")
+                      "Mi mascota inventada es Pluto" to if(k==15)1650 else 180
+                  },{})
+                  check(k==Trials.total)
+              }
+              repeat(3){
+                  runLab()
+                  val doc=report()
+                  val rows=doc.getJSONArray("turns")
+                  check(doc.getString("status")=="complete" && rows.length()==30)
+                  val copy=JSONObject(doc.toString()).put("private","PRIVATE_SENTINEL")
+                  copy.getJSONArray("turns").getJSONObject(0).put("before","PRIVATE_SENTINEL").put("system","PRIVATE_SENTINEL")
+                  val share=PublicLab.from(copy)
+                  check("PRIVATE_SENTINEL" !in share.body && "Pluto" in share.body)
+                  check(share.body.lines().count{" | " in it}==30)
+                  check(PublicLab.from(copy.put("version","0.7.8")).title.contains("0.7.8"))
+                  check(runCatching{PublicLab.from(copy.put("mode","social"))}.isFailure)
+                  val work="Qwen3 · Sin completar\nObjetivo: Enumera tus archivos y luego lee el archivo de ayuda.\nPlan: 1/2 pasos · 5/5 intentos\nPRIVATE_SENTINEL"
+                  check("Faltó leer" in LabText.practice(work) && "PRIVATE_SENTINEL" !in LabText.practice(work))
+                  val item=JSONObject().put("kind","Exploración verificada").put("text","Gemma · orden_inverso: [trim, distinct, sort, reverse]; 5/16 casos. Caso fallido: entrada=PRIVATE_SENTINEL")
+                  check(LabText.technical(item)&&"espacios" in LabText.test(item)&&"PRIVATE_SENTINEL" !in LabText.test(item))
+                  check(rows.getJSONObject(7).has("error"))
+                  fun row(i:Int)=rows.getJSONObject(i)
+                  for(i in 0 until 30){
+                      val r=row(i)
+                      check(r.getInt("historyPairs")==4)
+                      check(r.getString("system").contains(r.getString("memory")))
+                      check(r.getString("memory").contains(r.getString("expectedValue")))
+                      check(r.getString("owner")==r.getString(if(i%5==3)"assistant" else "user"))
+                      check(r.getString("assistant")!=r.getString("user"))
+                      if(i<15)check(r.getString("assistant")==row(i+15).getString("user"))
+                  }
+                  for(i in listOf(0,15))for(k in 0..4){
+                      val cases=listOf(row(i+k),row(i+k+5),row(i+k+10))
+                      check(cases.map{it.getString("question")}.distinct().size==1)
+                      check(cases.map{it.getString("expectedValue")}.distinct().size==1)
+                      check(cases.map{it.getInt("format")}.toSet()==setOf(0,1,2))
+                  }
+                  check(ctx.all.getValue("real").values==before)
+              }
+              val release=JSONObject(File("latest.json").readText())
+              val candidate=requireNotNull(Release.parse(release,"0.0.0"))
+              check(Release.parse(release,candidate.version)==null)
+              check(Release.parse(release,"1.0.0")==null)
+              check(!Release.trusted(java.net.URL("https://github.com.example.org/foo")))
+              check(!Release.trusted(java.net.URL("http://github.com/foo")))
+              check(Release.trusted(java.net.URL(candidate.url)))
+              val asset=release.getJSONArray("assets")
+              for(i in 0 until asset.length()){
+                  val file=asset.getJSONObject(i)
+                  if(file.getString("name")=="Digi.apk"){
+                      file.put("digest","bad")
+                      check(runCatching{Release.parse(release,"0.0.0")}.isFailure)
+                  }
+              }
+              check(runCatching{runLab(3)}.isFailure)
+              check(report().getString("status")=="interrupted"&&report().getJSONArray("turns").length()==3)
+              check(ctx.all.getValue("real").values==before)
+              println("LAB OK 3 mock runs, 30 prompts, role swaps, cancellation, isolation and release checks")
+          }
+          EOF
+          java -cp "$lib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -classpath "$lib/kotlin-stdlib-1.9.23.jar:json.jar" -d out *.kt
+          java -cp "out:$lib/kotlin-stdlib-1.9.23.jar:json.jar" com.francorolhaiser.digi.phone.brain.CheckKt
+  publish:
+    needs: smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Descargar la compilación verificada
+        run: gh run download 53022675638 -n digi-unsigned-and-tools -D original
+      - name: Restaurar la firma local y verificar el APK completo
+        shell: python
+        run: |
+          import base64, hashlib, json, pathlib, zlib
+          source, = pathlib.Path("original").rglob("Digi-unsigned.apk")
+          data = source.read_bytes()
+          assert hashlib.sha256(data).hexdigest() == "889ef534032db82b03a2b61ddf33500bc4f22c740122e19e8c5d1efc3a7653c3"
+          headers = "eNrtnVmSYznOpbeSVs/5wHlYS9v/wHH/S+jvUPKYw+UZEVl/txlRlSF3uXQvSAIHByTI+3/+z3+iCd14E8yblMeLs8aEWGzMyU9jst7zwXa9Wv/4TLBppZBd2qmmEGbS7zWlFLPPwa1c0kzjP3//Ferffzm+8D9///X+Hescdltfu3u8l4Ox52/PO3Ivru32uavNmTu6NFJ00sBH3uc1p8pP/D351FOWfjlK0y80ctaGv/+yubxUKc4YVqurzYcqO5ijnIv/WKWFIuF0EH/hs/qZd79Uy0e6Krj6Y7XMlz3lNnomvx7Kvr0e3dI7ak2pwbsmVTcZ3PBJUZsZZpQxfCL7OOu5GHeXYiW602vmpWYptDl92LU9NHp7dePRsb+g2ecuTHQh3/9mVD9rHB4aS9A6Gp/Q2hn3cpjbWjnNOZd/DjNdemy9fDPMA52r7p2l32fNCrpPWvF5MLOr9Fko/uXNd3DR9dpme7xHT9kf2thMlcZODZU77oYqnzvM+fSpy6SmusejWMzuS7VKOEP52vRDcL7S2XTgm+mfV5u/Vutx6S97g1FFMX6OX+FAsdZz6/raiIoN0W7GeMiYufXz1SxZ1NutzzA42ig1Fi12vOePIcTPhnBMoQQZMA7/utm2muJTA/sef6/jacDP0eA+Puue4WHGj0bzE319wFCjFNNkTMLRs7gZRqjBB6Ak8i9dEnLJAb0sWmS9hPiyU3IrvcSY2hOC3l6dezTgVxTDfKJw8h0vAiotbsS1Xmq4RvZ9NZ+7HAiNn692PobtFzT8Uq9vB9U6q1HFSF/7WBuxdGCp5Kdq4QDSp2D2tWpZwIT/uP31yOmm+F3QTXN8edNhZzaronlIum0IfSiGvrppcrQaMwEZa1rCX4CoyEzoxvT6vihrXZjW9IfHtvK15/70vl4B6QSozN1bPr8fM3XWGYFpyl/d3YbPd3el1rrjDMv40maYnYbQWky9Z3V6f97dH3h6aCDHDRrp512iArMrBf39j++kNtbnnVwiYrXYS13C67dXC0zk7RVXKvCl2ObS9IopAsqS7EHyeiJPzbq/ywHYbGIw2BztlsXl7p353tSvXLly5cqVK1euXLly5cqVK1euXLly5cqVK1euXLly5cqVK1euXLly5cqVK1euXLly5cqVK1euXLly5cqVK1euXLly5cqVK1euXLly5cqVK1euXLly5cqVK1euXLly5cqVK1euXLly5cqVK1euXLly5R35j55wY2POeuaLzy6Y1w9jiSW12doudeghLG+v56Fx29m3h7Hk4otPcfvHI74+8BgW089Dbe6oXLly5cqVK1euXLly5cqVK1euXLly5cqVK1euXLly5cqVK1euXLly5cqVK1euXLly5cqVK1euXLly5cqVK1euXLly5cqVK1eu/D8n//n7r2CTjf4cU5FydT8+pqJ8PqbC2RBSnWNn687fso96cc/PhhliDMG6GWpYIT2PqPApJh1IEbN/vPN2XIWbyWaTqtth8A0fYliRf6War8XXwA8lxpeKLZNWiDOnXvQZ03Ktdhnj/e8qxrdKqNGFEDca2OhiiDVurqK/HaXdyiGXHKR24J7eqEcdyr08+GOZXZwfe5k49ee3V1eNGcP4t4M/UMeleY79oJW+JPt2/Ed4qh1RO/D5kPnP0jQ1bqg5fDeknd3nQ0FGUSfdQ0GuXLly5cqV/xfoGDE7ZccPzhbv00v2UEL3u/VYS10BuvP26pIxc7x/bNiv8IZZ7mFiV65cuXLlypUrV65cuXLlypUrV65cuXLlypUrV65cuXLlypUrV65cuXLlypUrV65cuXLlypUrV65cuXLlypUrV65cuXLlypUrV678E/nP33+VknwO4e+/oo0umPK/cc5bzibHH5zzxu1tcrb87x309tTsHx70hnLO2hg+fNJbrDbHOJsvLhf+/vZqGz934/7ZSW+fz2Tx2bh7JsuVK1f+axHFBtARXCa2pGR+enToF/BXYvV+lDpM3oNg8vZqszHV2/LRo6o+A1/Ztlzgu3LlypUrV65cuXLlypUrV65cuXLlypUrV65cuXLlypUrV65cuXLlypUrV65cuXLlypUrV678/y3/+fsv56qzzqa//7KuBu9q+vXNf+Xx0X++xS7XtPibSXq8eP/BJkAfSwqxuN/dBJj/lIb/cDOg9OfT7sObAcfM3sxpk2mj0rK319Ph8fOD23++GfBL/fl5xp0abaif98cYex/WfuXKlStXrly5cuXKlStXrly5cuXKlStXrly5cuXKlStXrly5cuXKlStXrly5cuXKlStXrly5cuXKlStXrly5cuXKlStXrly58r8vOp0iWWu81xkgvBGTMa/Ppyh29NJmM7m0Zszbq53GpGj9e09rfX0yBfr4ezLFlStXrly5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"
+          blocks = json.loads(zlib.decompress(base64.b64decode(headers)))
+          apk = b"".join(bytes.fromhex(h)+data[i:i+n] for h,i,n in blocks)
+          assert hashlib.sha256(apk).hexdigest() == "2db9aa650315ca851889a8bfcae9d6e9f4f852558af673dc5456de2daf289e2c"
+          pathlib.Path("Digi.apk").write_bytes(apk)
+      - name: Publicar y verificar la descarga móvil
+        run: |
+          gh run download 53017647935 -n gemma-init -D initial
+          name=Gemma4-E2B-Digi-r4.safetensors
+          echo "407ae3a5138caceb5e72f65dec53ad4f6d449fa81f2970cb7a674399d87a3cd3  initial/$name" | sha256sum -c -
+          zip -9 Digi_0.8.4.zip Digi.apk
+          for attempt in 1 2 3; do
+            if gh release view v0.8.4 --json isDraft > existing.json; then
+              if jq -e .isDraft existing.json; then
+                gh release upload v0.8.4 "initial/$name" Digi.apk Digi_0.8.4.zip --clobber
+                gh release edit v0.8.4 --draft=false --latest && break
+              else
+                break
+              fi
+            elif             gh release create v0.8.4 "initial/$name" Digi.apk Digi_0.8.4.zip --latest --target 639495b54a1b5c17fd40b48313aad5e0b53d9b5c --title 'Digi 0.8.4 · Rendimiento en Android' --notes 'En Mente abre Rendimiento y pulsa Optimizar CPU y GPU. Usa el modelo instalado y compara tres pruebas locales. Muestra CPU, RAM y datos de batería. Conserva el contexto y los laboratorios.'; then
+              break
+            fi
+            sleep 10
+          done
+          mkdir -p check
+          curl -fsSL --retry 3 https://github.com/Alazar-pi/Digi_pomodoro/releases/download/v0.8.4/Digi.apk -o check/Digi.apk
+          cmp check/Digi.apk Digi.apk
+          curl -fsSL --retry 3 "https://github.com/Alazar-pi/Digi_pomodoro/releases/download/v0.8.4/$name" -o "check/$name"
+          cmp "initial/$name" "check/$name"
+          gh release download v0.8.4 -p Digi_0.8.4.zip -D check
+          unzip -p check/Digi_0.8.4.zip Digi.apk | cmp - Digi.apk
+          for i in 1 2 3 4 5; do
+            if gh api repos/Alazar-pi/Digi_pomodoro/releases/latest > latest.json && jq -e --arg hash "sha256:$(sha256sum Digi.apk | cut -d ' ' -f 1)" '.tag_name=="v0.8.4" and any(.assets[]; .name=="Digi.apk" and .digest==$hash)' latest.json; then exit 0; fi
+            sleep 10
+          done
+          exit 1
