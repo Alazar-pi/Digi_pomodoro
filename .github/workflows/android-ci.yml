@@ -2,6 +2,7 @@ name: Android CI
 on:
   push:
     branches: [main, "develop", "feature/**"]
+    paths-ignore: ['.github/workflows/digi-*.yml']
   pull_request:
   workflow_dispatch:
 
@@ -36,7 +37,23 @@ jobs:
           fi
           test -f "$sdk/platforms/android-35/android.jar"
       - uses: gradle/actions/setup-gradle@v4
+      - name: Identify native toolchain
+        id: native
+        run: |
+          set -euo pipefail
+          ndk=$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          test -f "$ndk/source.properties"
+          echo "id=$( { cat "$ndk/source.properties"; cmake --version; c++ --version; python3 --version; } | sha256sum | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Restore verified Qwen build and test inputs
+        id: qwen
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/cache@v4
+        with:
+          path: build-qwen-cache
+          key: qwen-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.native.outputs.id }}-${{ hashFiles('native/**', 'tools/qwen.sh', 'tools/vocab.py', 'tools/build-unsigned.sh', 'phone/src/main/assets/qwen/**', '**/*Style*.kt', '**/*Qwen*.kt', '**/*Learning*.kt', 'gradle/wrapper/**') }}
       - name: Compile actual APK and run checks
+        env:
+          DIGI_QWEN_HIT: ${{ steps.qwen.outputs.cache-hit }}
         run: bash tools/build-unsigned.sh
       - name: Upload unsigned APK and local signing tools
         uses: actions/upload-artifact@v4

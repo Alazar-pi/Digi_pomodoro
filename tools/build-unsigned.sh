@@ -9,7 +9,25 @@ bt="$sdk/build-tools/35.0.0"
 android="$sdk/platforms/android-35/android.jar"
 test -f "$android"
 test -x "$bt/aapt2"
-DIGI_TEST_QWEN=1 bash tools/qwen.sh
+# Cache only validated ARM64 binaries, generated assets and a fingerprint of
+# the real Spanish test vector. No weights, user data or training checkpoints.
+cache="$root/build-qwen-cache"
+warm=false
+full_qwen() {
+  echo "Qwen: building native libraries and running model checks"
+  DIGI_TEST_QWEN=1 bash tools/qwen.sh
+}
+if [[ "${DIGI_QWEN_HIT:-}" == true ]] &&
+   (cd "$cache" && sha256sum -c manifest.sha256); then
+  mkdir -p build-qwen/android phone/src/main/assets/qwen
+  cp "$cache/libdigiq.so" build-qwen/android/
+  cp "$cache"/{bpe.bin,LICENSE} phone/src/main/assets/qwen/
+  warm=true
+  echo "Qwen: exact build cache hit"
+else
+  full_qwen
+fi
+echo "Native preparation: ${SECONDS}s"
 ./gradlew --version >/dev/null
 gradlelib=$(find "${GRADLE_USER_HOME:-$HOME/.gradle}/wrapper/dists" -type d -path '*/gradle-8.9/lib' | head -1)
 test -f "$gradlelib/kotlin-compiler-embeddable-1.9.23.jar"
@@ -68,7 +86,22 @@ java -cp "$out/classes:$out/deps/kotlin-stdlib.jar" com.francorolhaiser.digi.pho
 java -cp "$out/classes:$out/deps/kotlin-stdlib.jar" com.francorolhaiser.digi.phone.brain.MindChecks | tee -a "$out/dist/checks.txt"
 java -cp "$out/classes:$out/deps/kotlin-stdlib.jar" com.francorolhaiser.digi.phone.brain.TransferRules | tee -a "$out/dist/checks.txt"
 java -cp "$out/classes:$out/deps/kotlin-stdlib.jar" com.francorolhaiser.digi.phone.brain.StyleChecks phone/src/main/assets/qwen/bpe.bin build-qwen/spanish.txt | tee -a "$out/dist/checks.txt"
-build-qwen/host/digiq build-qwen build-qwen/spanish.txt | tee -a "$out/dist/checks.txt"
+if [[ "$warm" == true ]] && sha256sum -c "$cache/spanish.sha256"; then
+  echo "Spanish style reload: previously verified, identical binary inputs and test vector" | tee -a "$out/dist/checks.txt"
+else
+  if [[ "$warm" == true ]]; then
+    echo "Qwen: changed test vector; validating from scratch"
+    full_qwen
+    cmp "$cache/bpe.bin" phone/src/main/assets/qwen/bpe.bin
+    cmp "$cache/libdigiq.so" build-qwen/android/libdigiq.so
+  fi
+  build-qwen/host/digiq build-qwen build-qwen/spanish.txt | tee -a "$out/dist/checks.txt"
+  mkdir -p "$cache"
+  cp build-qwen/android/libdigiq.so phone/src/main/assets/qwen/{bpe.bin,LICENSE} "$cache/"
+  sha256sum build-qwen/spanish.txt > "$cache/spanish.sha256"
+  (cd "$cache" && sha256sum libdigiq.so bpe.bin LICENSE spanish.sha256 > manifest.sha256)
+fi
+echo "Checks finished: ${SECONDS}s"
 python3 - "$out" <<'PY'
 import pathlib,sys,zipfile,shutil
 root=pathlib.Path(sys.argv[1]); dest=root/'packed.apk'
