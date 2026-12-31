@@ -335,9 +335,19 @@ jobs:
           name=Gemma4-E2B-Digi-r4.safetensors
           echo "407ae3a5138caceb5e72f65dec53ad4f6d449fa81f2970cb7a674399d87a3cd3  initial/$name" | sha256sum -c -
           zip -9 Digi_0.8.3.zip Digi.apk
-          if ! gh release view v0.8.3 >/dev/null; then
-            gh release create v0.8.3 "initial/$name" Digi.apk Digi_0.8.3.zip --latest --target 90657771ebd5213fa9ad6c89ab7de4367e94396a --title 'Digi 0.8.3 · Diagnóstico y revisión de respuestas' --notes 'Revisa las nueve respuestas de la prueba matemática antes de compartirlas en GitHub. Puedes excluirlas. Mantiene las pruebas de agentes, el entrenamiento de Qwen pausado y la descarga del adaptador inicial de Gemma sin entrenar.'
-          fi
+          for attempt in 1 2 3; do
+            if gh release view v0.8.3 --json isDraft > existing.json; then
+              if jq -e .isDraft existing.json; then
+                gh release upload v0.8.3 "initial/$name" Digi.apk Digi_0.8.3.zip --clobber
+                gh release edit v0.8.3 --draft=false --latest && break
+              else
+                break
+              fi
+            elif             gh release create v0.8.3 "initial/$name" Digi.apk Digi_0.8.3.zip --latest --target 90657771ebd5213fa9ad6c89ab7de4367e94396a --title 'Digi 0.8.3 · Diagnóstico y revisión de respuestas' --notes 'Revisa las nueve respuestas de la prueba matemática antes de compartirlas en GitHub. Puedes excluirlas. Mantiene las pruebas de agentes, el entrenamiento de Qwen pausado y la descarga del adaptador inicial de Gemma sin entrenar.'; then
+              break
+            fi
+            sleep 10
+          done
           mkdir -p check
           curl -fsSL --retry 3 https://github.com/Alazar-pi/Digi_pomodoro/releases/download/v0.8.3/Digi.apk -o check/Digi.apk
           cmp check/Digi.apk Digi.apk
