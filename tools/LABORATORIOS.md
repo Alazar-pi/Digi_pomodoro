@@ -1,4 +1,4 @@
-# Digi 0.8.2 · Lectura de resultados
+# Digi 0.8.3 · Lectura de resultados
 
 En Mente → Experimentos pulsa Iniciar. La sesión recoge las mediciones, ejecuta las pruebas disponibles y genera un único informe. Exportar a GitHub crea una incidencia con el resumen de las pruebas. Guardar localmente conserva el detalle en un JSON. Cada nueva ejecución reemplaza la anterior. Guarda una copia local antes de repetir si necesitas comparar dos ejecuciones. Revisa el resumen antes de publicarlo en GitHub. Las preferencias privadas tienen una exportación separada.
 
@@ -18,7 +18,7 @@ Dos aciertos son una comprobación inicial. Después de descansar, usa la habili
 
 ## Lab 7 · Lenguaje
 
-Los tres bloques repiten las mismas preguntas. Se evalúan por separado el valor matemático (también en palabras) y el formato LUZ. Las respuestas dudosas se marcan para revisar. El archivo local incluye también el acierto numérico, la duración por solicitud, la memoria PSS al terminar y el estado térmico de Android (-1 si no está disponible). La primera petición de cada bloque incluye la carga del modelo. Los ejemplos solo se incluyen en el segundo bloque. Variaciones tras recargar pueden deberse al muestreo.
+Antes de publicar en GitHub, puedes desmarcar la opción de incluir las respuestas de matemáticas. Si la dejas marcada, podrás pedir una evaluación del significado de cada respuesta, separada de la puntuación automática. Solo se incluyen preguntas fijas y hasta 500 caracteres por respuesta, sin el chat. Los tres bloques repiten las mismas preguntas. Se evalúan por separado el valor matemático (también en palabras) y el formato LUZ. Las respuestas dudosas se marcan para revisar. El archivo local incluye también el acierto numérico, la duración por solicitud, la memoria PSS al terminar y el estado térmico de Android (-1 si no está disponible). La primera petición de cada bloque incluye la carga del modelo. Los ejemplos solo se incluyen en el segundo bloque. Variaciones tras recargar pueden deberse al muestreo.
 
 ## Entrenamiento local en una computadora
 

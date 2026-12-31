@@ -76,19 +76,37 @@ internal object LabShare {
         }else dialog.setNegativeButton("Cancelar",null)
         dialog.show()
     }
-    fun preview(a:Activity,report:PublicLab?=null){
+    fun preview(a:Activity,report:PublicLab?=null,review:String=""){
         if(busy.get()){message(a,"Envío en curso.");return}
         val data=report?:runCatching{PublicLab.from(JSONObject(Lab.file(a).readText()))}.getOrElse{
             message(a,"No se puede publicar este informe. Puedes guardar el JSON local.");return
         }
         val direct=prefs(a).contains("data")
+        val withAnswers=android.widget.CheckBox(a).apply{
+            text="Incluir respuestas de matemáticas para revisión"
+            isChecked=review.isNotBlank()
+        }
+        fun selected()=if(withAnswers.isChecked&&review.isNotBlank())
+            PublicLab(data.title,review+"\n\n"+data.body) else data
+        val column=android.widget.LinearLayout(a).apply{
+            orientation=android.widget.LinearLayout.VERTICAL
+            val pad=(18*resources.displayMetrics.density).toInt()
+            setPadding(pad,pad,pad,pad)
+        }
+        column.addView(android.widget.TextView(a).apply{
+            text="La publicación será pública en $repo con tu usuario de GitHub. No incluye conversaciones privadas ni preferencias.\n"
+        })
+        if(review.isNotBlank())column.addView(withAnswers)
+        val preview=android.widget.TextView(a).apply{text=selected().body;setTextIsSelectable(true)}
+        column.addView(preview)
+        withAnswers.setOnCheckedChangeListener{_,_->preview.text=selected().body}
         val dialog=AlertDialog.Builder(a).setTitle("Informe público · GitHub")
-            .setMessage("Visible para cualquier persona con tu usuario de GitHub en $repo. No incluye tu chat, tus recuerdos ni el estado del teléfono.\n\n"+data.body)
+            .setView(android.widget.ScrollView(a).apply{addView(column)})
             .setNegativeButton("Cancelar",null)
             .setPositiveButton(if(direct)"Publicar" else "Abrir en GitHub"){_,_->
-                if(direct)send(a,data) else draft(a,data)
+                if(direct)send(a,selected()) else draft(a,selected())
             }
-        if(direct)dialog.setNeutralButton("Usar navegador"){_,_->draft(a,data)}
+        if(direct)dialog.setNeutralButton("Usar navegador"){_,_->draft(a,selected())}
         else dialog.setNeutralButton("Configurar"){_,_->configure(a)}
         dialog.show()
     }

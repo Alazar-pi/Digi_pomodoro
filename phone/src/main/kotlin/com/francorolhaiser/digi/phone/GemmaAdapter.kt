@@ -30,7 +30,7 @@ internal object GemmaAdapter {
                 fun checkNetwork(){
                     if(wifiOnly)check(net.getNetworkCapabilities(net.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)==true){"Conecta el teléfono a Wi-Fi."}
                 }
-                var url=URL("https://github.com/Alazar-pi/Digi_pomodoro/releases/download/v0.8.2/"+name)
+                var url=URL("https://github.com/Alazar-pi/Digi_pomodoro/releases/download/v0.8.3/"+name)
                 for(i in 0..4){
                     checkNetwork()
                     check(Release.trusted(url)){"Servidor no autorizado."}

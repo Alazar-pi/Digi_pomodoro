@@ -589,11 +589,12 @@ class PhoneActivity:Activity(){
             }.also{it.start()}
         }
         val github=box.addButton("Exportar a GitHub"){
-            val report=runCatching{Research.report(requireNotNull(Research.snapshot(s)))}.getOrNull()
-            if(report==null)noticeResult("Faltan resultados") else LabShare.preview(this,report)
+            val snapshot=Research.snapshot(s)?:return@addButton
+            val report=runCatching{Research.report(snapshot)}.getOrNull()
+            if(report==null)noticeResult("Faltan resultados") else LabShare.preview(this,report,Research.review(snapshot))
         }
         val local=box.addButton("Guardar localmente"){exportJson(76,"Digi-experimentos.json")}
-        box.addText("GitHub recibe un resumen público. El JSON local incluye el detalle de las pruebas. Tus preferencias privadas quedan fuera de ambos.",13f,secondary)
+        box.addText("Revisa el informe antes de publicarlo. Puedes incluir las respuestas de matemáticas para una segunda evaluación. El chat y las preferencias quedan fuera.",13f,secondary)
         val eight=section(root)
         eight.addText("Detalles y ajustes de experimentos",17f,ink,true)
         val seven=eight

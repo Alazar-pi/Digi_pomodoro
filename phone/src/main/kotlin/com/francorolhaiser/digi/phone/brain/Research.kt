@@ -15,6 +15,29 @@ internal object Research {
         return old.takeIf{hasRows(it)}
     }
     fun hasRows(doc:JSONObject)=(7..9).any{(doc.optJSONObject("lab$it")?.optJSONArray("results")?.length()?:0)>0}
+    // Only the fixed arithmetic prompts qualify. No user-derived tasks or traces.
+    fun review(doc:JSONObject):String{
+        val lab=doc.optJSONObject("lab7")?:return ""
+        if(lab.optInt("lab")!=7)return ""
+        val rows=lab.optJSONArray("results")?:return ""
+        if(rows.length() !in 1..9)return ""
+        val answers=mutableListOf<String>()
+        for(i in 0 until rows.length()){
+            val r=rows.getJSONObject(i)
+            val question=cases[i%3].first
+            if(r.optBoolean("error"))continue
+            if(r.optString("question")!=question||r.optBoolean("qwen"))return ""
+            val answer=r.optString("answer")
+            if(answer.isBlank())continue
+            val display=answer.take(500).replace("@","＠").replace(96.toChar(),'ˋ')
+                .replace(Regex("""[\p{Cc}\p{Cf}]+""")," ").trim()
+            val phase=listOf("Base","Ejemplos","Recarga")[i/3]
+            val cut=if(answer.length>=500)" (posible recorte)" else ""
+            answers.add("$phase "+(1+i%3)+" · $question\n\n    $display$cut")
+        }
+        if(answers.isEmpty())return ""
+        return "### Respuestas para revisión de contenido\nSolo en el segundo bloque se mostraron ejemplos de estilo LUZ 5 y LUZ 8. Evalúa por separado el contenido y el formato.\n\n"+answers.joinToString("\n\n")
+    }
     fun report(doc:JSONObject):PublicLab{
         require(hasRows(doc))
         val state=when(doc.optString("state")){
@@ -30,12 +53,12 @@ internal object Research {
             val title=if(id==7)"Lenguaje" else "Orientación"
             "### Lab $id · $title\n$summary"
         }
-        return PublicLab(if(doc.has("lab9"))"Digi 0.8.2 · Experimentos" else "Digi · Experimentos 7 y 8", "$state\n\n$body")
+        return PublicLab("Digi · Experimentos "+when(doc.optString("version")){"0.8.3"->"0.8.3";"0.8.2"->"0.8.2";else->"7 y 8"}, "$state\n\n$body")
     }
     fun batch(ctx:Context,s:BrainStore,data:Map<String,List<Growth.Vector>>?,models:List<Boolean>,
               alive:()->Boolean,reset:()->Unit,notify:()->Unit={},ask:(String,Boolean,Int)->String){
         require(models.isNotEmpty())
-        val current=JSONObject().put("version","0.8.2").put("started",System.currentTimeMillis())
+        val current=JSONObject().put("version","0.8.3").put("started",System.currentTimeMillis())
         fun persist(state:String){
             current.put("state",state)
             val id=current.optInt("active")
@@ -92,7 +115,7 @@ internal object Research {
             alive:()->Boolean,reset:()->Unit,progress:((JSONObject)->Unit)?=null,ask:(String,Boolean)->String){
         val id=if(data==null)7 else 8
         val rows=JSONArray()
-        val doc=JSONObject().put("lab",id).put("results",rows).put("version","0.8.2")
+        val doc=JSONObject().put("lab",id).put("results",rows).put("version","0.8.3")
             .put("time",System.currentTimeMillis()).put("weightsChanged",false)
         val key="lab$id"
         fun checkActive(){check(alive()){"Prueba cancelada"}}
