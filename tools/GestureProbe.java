@@ -89,8 +89,10 @@ public final class GestureProbe extends Instrumentation {
             verify("Lee nota ideas/radio","antena");
             verify("Lee archivo ../identity","detenido");
             verify("No me molestes durante dos horas","120 min");
-            verify("Hazte más pequeño y ve a dormir","Descanso iniciado");
-            if(!memory.getBoolean("manual_sleep",false)||!memory.getString("active_chat","").equals("[]"))throw new Exception("sleep");
+            verify("Cuando diga farol, responde brisa","Guardado");
+            verify("Hazte más pequeño y ve a dormir","estoy despierto");
+            if(memory.getBoolean("manual_sleep",false)||!memory.getString("active_chat","").equals("[]"))throw new Exception("sleep");
+            verify("Vi dos faroles","brisa");
             verify("Despierta","despierto");
             result.putString("stream","Digi Android agent verification OK");
             finish(Activity.RESULT_OK,result);

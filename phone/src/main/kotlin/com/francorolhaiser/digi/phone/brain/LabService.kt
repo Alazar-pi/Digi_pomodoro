@@ -21,7 +21,7 @@ internal object Lab {
     fun restore(c:Context){
         if(!running.get()&&label.isEmpty()&&file(c).exists())runCatching{
             val saved=JSONObject(file(c).readText())
-            if(saved.optString("mode")!="representation"||saved.optString("version") !in setOf("0.7.8",Trials.version))return
+            if(saved.optString("mode")!="representation"||saved.optString("version") !in setOf("0.7.8","0.7.9",Trials.version))return
             count=saved.getJSONArray("turns").length()
             label=if(saved.optString("status")=="running")"Interrumpido · resultados parciales" else saved.getString("summary")
         }

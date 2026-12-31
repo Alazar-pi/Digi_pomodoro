@@ -34,6 +34,13 @@ internal class BrainStore(context:Context,scope:String=StorageContract.COGNITION
         if(rows("diary",1).lastOrNull()?.optString("text")==cleaned)return
         append("diary",JSONObject().put("time",System.currentTimeMillis()).put("kind",kind).put("text",cleaned))
     }
+    fun saveCommitments(data:JSONArray)=p.edit().putString("commitments",data.toString()).commit()
+    @Synchronized fun visiblePair(question:String,name:String,answer:String){
+        val visible=JSONArray(rows("chat",22))
+        visible.put(JSONObject().put("role","Tú").put("text",question))
+        visible.put(JSONObject().put("role",name).put("text",answer))
+        p.edit().putString("active_chat",JSONArray(working()).toString()).putString("chat",visible.toString()).apply()
+    }
     fun working()=rows(if(p.contains("active_chat"))"active_chat" else "chat",64)
     fun lines()=working().map{it.optString("role")+": "+it.optString("text")}
     @Synchronized fun chat(role:String,text:String){

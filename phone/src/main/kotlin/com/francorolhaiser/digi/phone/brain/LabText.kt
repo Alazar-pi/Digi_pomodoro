@@ -62,7 +62,7 @@ internal data class PublicLab(val title:String,val body:String){
     companion object{
         fun from(doc:JSONObject):PublicLab{
             val v=doc.getString("version")
-            require(v in setOf("0.7.8","0.7.9") && doc.getString("mode")=="representation")
+            require(v in setOf("0.7.8","0.7.9","0.7.10") && doc.getString("mode")=="representation")
             val rows=doc.getJSONArray("turns")
             require(rows.length() in 1..30)
             val names=setOf("Leo","Luz","Sol","Nilo")

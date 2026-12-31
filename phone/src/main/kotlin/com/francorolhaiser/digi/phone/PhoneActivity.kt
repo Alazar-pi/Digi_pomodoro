@@ -393,7 +393,7 @@ class PhoneActivity:Activity(){
             Lab.running.get()->"Evaluación en curso · "+Lab.count+"/"+Lab.total
             busy->formatTime(SystemClock.elapsedRealtime()-LocalBrain.since)+" · "+LocalBrain.status
             !LocalBrain.hasModel(this)->"Órdenes locales disponibles. Instala el modelo para conversar."
-            LocalBrain.sleeping(this)->"Enviar un mensaje despertará a Digi."
+            LocalBrain.sleeping(this)->"Volverá al chat al terminar de guardar."
             store.flag("style")->"Toca una respuesta para aprobarla o corregirla."
             else->"Chat local · También puedes hablar desde la viñeta."
         }
@@ -570,6 +570,20 @@ class PhoneActivity:Activity(){
         val box=section(root)
         box.addText("Acciones y memoria",18f,ink,true)
         box.addText("Prueba en el chat «agranda tu widget», «no me molestes durante dos horas» o «guarda nota radio: elegir antena».",14f,secondary)
+        box.addButton("Compromisos del chat"){
+            val items=Commitments.list(store)
+            val dialog=AlertDialog.Builder(this).setTitle("Compromisos del chat").setNegativeButton("Cerrar",null)
+            if(items.isEmpty())dialog.setMessage(Commitments.help)
+            else dialog.setItems((items.map{it.label()}+"Cómo crear uno").toTypedArray()){_,i->
+                val item=items.getOrNull(i)
+                val detail=AlertDialog.Builder(this).setMessage(item?.label() ?: Commitments.help).setNegativeButton("Cerrar",null)
+                if(item!=null)detail.setPositiveButton("Cancelar compromiso"){_,_->
+                    Toast.makeText(this,Commitments.remove(store,item),Toast.LENGTH_LONG).show()
+                }
+                detail.show()
+            }
+            dialog.show()
+        }
         box.addButton("Guía de comandos"){
             val topics=arrayOf("Preguntar por su estado","Ajustar el widget","Guardar y consultar notas","Organizar y deshacer cambios")
             val examples=listOf(
@@ -680,10 +694,9 @@ class PhoneActivity:Activity(){
         instincts.addText("Exploración está en pausa al 50 %. Descanso aumenta con el tiempo, las conversaciones y la batería baja. Al dormir se guardan notas y se vacía el contexto activo.",13f,secondary)
         instincts.addButton("Ejecutar un ciclo de prueba"){
             val r=DeviceResources.read(this)
-            if(!LocalBrain.tick(this,true,r.battery,r.charging,force=true))Toast.makeText(this,"Activa iniciativa, despierta a Digi o espera a que termine el trabajo.",Toast.LENGTH_LONG).show()
+            if(!LocalBrain.tick(this,true,r.battery,r.charging,force=true))Toast.makeText(this,"Activa la iniciativa o espera a que termine el trabajo.",Toast.LENGTH_LONG).show()
         }
         instincts.addButton("Dormir ahora"){if(!LocalBrain.manualSleep(this,::noticeResult))Toast.makeText(this,"Cerebro ocupado",Toast.LENGTH_SHORT).show()}
-        instincts.addButton("Despertar"){LocalBrain.wake(this);refreshBrain()}
         val learning=section(root);learning.addText("Aprendizaje durante el descanso",18f,ink,true)
         learning.addText("Qwen3 LoRA experimental · ARM64. Entrena la selección de herramientas sobre pasos verificados. Usa pesos SafeTensors independientes de Qwen LiteRT. El chat utiliza solo el modelo principal.",13f,secondary)
         val train=Switch(this).apply{text="Aprender herramientas";setTextColor(ink);isChecked=store.flag("learning",true)
@@ -859,8 +872,7 @@ class PhoneActivity:Activity(){
         overview.addView(contextAction,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
         petAction=button(""){toggleOverlay()}
         sleepAction=button(""){
-            if(LocalBrain.sleeping(this))LocalBrain.wake(this)
-            else if(!LocalBrain.manualSleep(this,::noticeResult))noticeResult("Digi está ocupado")
+            if(!LocalBrain.manualSleep(this,::noticeResult))noticeResult("Digi está ocupado")
             refreshStatus()
         }
         pair(overview,petAction,sleepAction)
@@ -895,7 +907,6 @@ class PhoneActivity:Activity(){
         val memories=section(root);memories.addText("Memoria autobiográfica",18f,ink,true)
         memoriesView=memories.addText("",13f,secondary)
         memories.addButton("Descansar y consolidar"){if(!LocalBrain.manualSleep(this,::noticeResult))Toast.makeText(this,"Cerebro ocupado",Toast.LENGTH_SHORT).show()}
-        memories.addButton("Despertar"){LocalBrain.wake(this);refreshStatus()}
         val h=section(root);h.addText("Historial local",18f,ink,true)
         history=h.addText("",13f,secondary)
         h.addButton("Limpiar historial"){AlertDialog.Builder(this).setTitle("¿Limpiar diagnóstico?")
@@ -962,12 +973,13 @@ class PhoneActivity:Activity(){
                     busy->LocalBrain.status
                     !has->with(LibraryModels){if(ModelDownload.running(this@PhoneActivity))"Gemma · "+TransferRules.percent(ModelDownload.bytes(this@PhoneActivity),ModelDownload.size)+" % · "+ModelDownload.state(this@PhoneActivity) else LocalBrain.downloadStatus.ifBlank{"Instala el modelo local para conversar."}}
                     invite.isNotBlank()->invite
-                    asleep->"Puedes despertarlo o enviarle un mensaje."
+                    asleep->"Se despertará al terminar de guardar."
                     else->LabText.events(brain,1).firstOrNull()?.let{LabText.event(it).take(100)}?:"Toca el paisaje para conversar."
                 }
                 contextAction.text=when{!has->"Configurar modelo";invite.isNotBlank()->"Aceptar y conversar";else->"Abrir chat"}
                 petAction.text=if(active)"Detener Digi" else "Mostrar Digi"
-                sleepAction.text=if(asleep)"Despertar" else "Dormir"
+                sleepAction.isEnabled=!LocalBrain.isBusy()
+                sleepAction.text=if(asleep)"Guardando…" else "Dormir"
                 recent.text=LabText.events(brain,3).joinToString("\n\n"){row->
                     DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(row.optLong("time")))+"   ·   "+LabText.event(row)
                 }.ifBlank{"Aquí aparecerán sus exploraciones, descansos y aprendizajes."}

@@ -126,8 +126,8 @@ internal class AgentHub(val c:Context,val s:BrainStore){
                         require(value.isNotBlank()){"No hay una respuesta anterior para guardar"}
                         change(Action("write","nota-"+System.currentTimeMillis(),value))
                     }
-                    "sleep"->{sleep();"Descanso iniciado."}
-                    "wake"->{s.flag("manual_sleep",false,true);s.putLong("nap_until",0); "Estoy despierto."}
+                    "sleep"->{sleep();"Ya guardé mis recuerdos y estoy despierto."}
+                    "wake"->{"Estoy despierto."}
                     in Guide.readOnly->query(a)
                     else->change(a)
                 })

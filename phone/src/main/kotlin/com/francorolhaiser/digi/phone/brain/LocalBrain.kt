@@ -101,7 +101,7 @@ internal object LocalBrain {
         val s=store(c);val start=started(s)
         val now=System.currentTimeMillis()
         val night=hour() in 0..5
-        val asleep=s.flag("manual_sleep")||now<s.long("nap_until")
+        val asleep=RestCycle.running
         val levels=Needs.levels(now,s.long("last_contact").takeIf{it>0}?:start,
             s.long("last_experiment").takeIf{it>0}?:start-4*Needs.MINUTE,
             s.long("rested_at").takeIf{it>0}?:start,s.number("wake_turns"),
@@ -112,7 +112,6 @@ internal object LocalBrain {
         s.putLong("last_contact",System.currentTimeMillis())
         s.number("wake_turns",s.number("wake_turns")+1,true)
         s.number("social_wait",0,true)
-        s.putLong("nap_until",0L)
     }
     private fun settleMemory(s:BrainStore,token:Long){
         val summary=s.extract()
@@ -390,7 +389,7 @@ internal object LocalBrain {
         if(busy.get())return false
         store(c).flag("gpu",gpu,true);worker.execute{unload()};return true
     }
-    fun sleeping(c:Context)=store(c).flag("manual_sleep")||System.currentTimeMillis()<store(c).long("nap_until")||(isBusy()&&instinct=="CONSERVACION")
+    fun sleeping(c:Context)=RestCycle.running
     fun presence(c:Context):com.francorolhaiser.digi.phone.Signal{
         val normal=com.francorolhaiser.digi.phone.signal(sleeping(c),isBusy(),instinct,phase,store(c).text("invite").isNotBlank(),hasModel(c))
         if(normal!=com.francorolhaiser.digi.phone.Signal.READY)return normal
@@ -433,35 +432,35 @@ internal object LocalBrain {
         var reply=""
         return submit({token ->
             instinct="SOCIABILIDAD";phase="Conversar"
-            if(hasModel(ctx)&&(s.loadPercent()>=95||s.working().size>=60))compactChat(s,token)
             val greeting=s.text("invite").takeIf{it in Needs.greetings}
             val name=DigiMemory.identity(ctx).name
             val user=s.text("user_name")
             var count=0
             val hub=AgentHub(ctx,s)
             var slept=false
-            val handled=hub.run(message,name,{active(token)},{status=it;phase=it},{
+            val requestText=message.removePrefix("$name,").trim()
+            val command=Commitments.command(s,requestText)
+            val action=if(command!=null)null else hub.run(message,name,{active(token)},{status=it;phase=it},{
                 infer(ctx,it,token,24,mode=Mode.AGENT)
             },{
-                phase="Consolidar";instinct="CONSERVACION"
-                settleMemory(s,token)
-                s.flag("manual_sleep",true,true);slept=true
+                rest(ctx,s,token);slept=true
             })
+            val handled=command ?: action ?: Commitments.match(s,message)
             if(handled!=null){
                 check(active(token))
-                if(!slept){s.flag("manual_sleep",false,true);contact(s)}
+                if(!slept){contact(s)}
                 Social.event(s,"action")
-                s.chat("Tú",message);s.chat(name,handled)
-                if(s.flag("manual_sleep"))s.put("active_chat","[]") else s.meter(0)
+                if(slept||action==null)s.visiblePair(message,name,handled)
+                else {s.chat("Tú",message);s.chat(name,handled);s.meter(0)}
                 s.put("invite","");reply=handled
-                status=if(s.flag("manual_sleep"))"Dormido" else "Listo";phase=""
+                status=if(slept)"Despierto" else "Listo";phase=""
                 return@submit
             }
+            if(hasModel(ctx)&&(s.loadPercent()>=95||s.working().size>=60))compactChat(s,token)
             if(!hasModel(ctx)&&!Dialogue.identity(message)){
                 reply="Instala el modelo en Mente para conversar. Puedo ejecutar órdenes locales como «agranda tu widget»."
                 s.chat("Tú",message);s.chat(name,reply);status="Sin modelo";phase="";return@submit
             }
-            s.flag("manual_sleep",false,true);s.putLong("nap_until",0)
             if(!hasModel(ctx)){
                 reply="Me llamo $name. Soy tu compañero digital."
             }else{
@@ -509,7 +508,7 @@ internal object LocalBrain {
             }
             s.chat("Tú","Acepto la actividad: $invite")
             return submit({token->
-                s.flag("manual_sleep",false,true);instinct=Instinct.SOCIABILIDAD.name;phase="Conversar"
+                instinct=Instinct.SOCIABILIDAD.name;phase="Conversar"
                 val response=infer(ctx,DigiPrompts.SOCIAL_EVALUATE+" El usuario aceptó. Participa con una respuesta breve al siguiente tema: "+invite,token,180)
                 s.chat(DigiMemory.identity(ctx).name,response);s.diary("Actividad compartida",response);s.number("social_completed",s.number("social_completed")+1,true)
             })
@@ -525,7 +524,7 @@ internal object LocalBrain {
         if(s.text("invite").isNotBlank()&&now-s.long("invite_at")>15*Needs.MINUTE){
             s.put("invite","");s.diary("Sociabilidad","Invitación vencida sin respuesta.")
         }
-        if(!training&&(s.flag("manual_sleep")||now<s.long("nap_until")))return false
+        if(!training&&(RestCycle.running))return false
         if(!force&&now-s.long("last_tick")<180_000)return false
         val pm=ctx.getSystemService(android.os.PowerManager::class.java)
         val bg=s.flag("background",true)&&com.francorolhaiser.digi.phone.FloatingDigiService.running&&!pm.isPowerSaveMode&&((battery?:0)>15||charging==true)
@@ -550,14 +549,7 @@ internal object LocalBrain {
                     s.putLong("invite_at",now);s.put("invite",invite)
                     s.diary("Sociabilidad","Iniciativa pendiente de respuesta: "+invite.take(160));s.number("social_wait",0,true);phase="Esperar"
                 }
-                Instinct.CONSERVACION -> {
-                    phase="Consolidar"
-                    settleMemory(s,token)
-                    if(!s.flag("manual_sleep"))s.putLong("nap_until",System.currentTimeMillis()+10*Needs.MINUTE)
-                    s.diary("Conservación","Memoria consolidada. Contexto activo vacío y modelo liberado.")
-                    if(active(token))AndroidLearning.sleep(ctx,s,{active(token)}){phase="Entrenar";status=it}
-                    phase="Dormir";status="Dormido"
-                }
+                Instinct.CONSERVACION -> rest(ctx,s,token)
             }
         })
         return accepted
@@ -570,16 +562,22 @@ internal object LocalBrain {
     fun manualSleep(c:Context,done:(String?)->Unit):Boolean{
         val ctx=c.applicationContext;val s=store(ctx)
         if(busy.get())return false
-        return submit({token->
-            instinct=Instinct.CONSERVACION.name;phase="Consolidar"
-            s.flag("manual_sleep",true,true)
-            settleMemory(s,token)
-            s.diary("Conservación","Descanso manual. Contexto activo vacío y objetivo guardado.")
-                    if(active(token))AndroidLearning.sleep(ctx,s,{active(token)}){phase="Entrenar";status=it}
-                    phase="Dormir";status="Dormido"
-        },done)
+        return submit({token->rest(ctx,s,token)},done)
     }
-    fun wake(c:Context){generation.incrementAndGet();val s=store(c);s.flag("manual_sleep",false,true);s.putLong("nap_until",0L);start();instinct="En espera";phase="";status="Despierto; esperando actividad"}
+    private fun rest(ctx:Context,s:BrainStore,token:Long){
+        instinct=Instinct.CONSERVACION.name;phase="Consolidar";status="Guardando recuerdos…"
+        try{
+            RestCycle.run({
+                settleMemory(s,token)
+                s.diary("Conservación","Memoria consolidada y contexto activo vacío.")
+            },{
+                check(active(token)){"Descanso cancelado"}
+                AndroidLearning.sleep(ctx,s,{active(token)}){phase="Entrenar";status=it}
+                check(active(token)){"Descanso cancelado"}
+            })
+            status="Despierto · recuerdos guardados"
+        }finally{instinct="En espera";phase=""}
+    }
     private fun explore(ctx:Context,s:BrainStore,token:Long){
         // One bounded experiment per activation. Persist selection/failure to resume across activations.
         val catalog=RecipeLab.challenges.joinToString("\n"){it.id+": "+it.description}
