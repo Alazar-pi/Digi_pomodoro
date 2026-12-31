@@ -8,6 +8,8 @@ permissions:
   contents: write
 jobs:
   smoke:
+    env:
+      GH_TOKEN: ${{ github.token }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -31,8 +33,8 @@ jobs:
           for cls in Trials BrainStore Research; do sed "/^import android/d; /^import com.francorolhaiser/d" "$src/$cls.kt" > smoke/$cls.kt; done
           cp "$src/../Release.kt" smoke/
           cd smoke
-          curl -fsSL --retry 3 https://api.github.com/repos/Alazar-pi/Digi_pomodoro | jq -e .has_issues
-          curl -fsSL --retry 3 https://api.github.com/repos/Alazar-pi/Digi_pomodoro/releases/latest -o latest.json
+          gh api repos/Alazar-pi/Digi_pomodoro | jq -e .has_issues
+          gh api repos/Alazar-pi/Digi_pomodoro/releases/latest > latest.json
           curl -fsSL https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar -o json.jar
           cat > Check.kt <<'EOF'
           package com.francorolhaiser.digi.phone.brain
@@ -280,14 +282,16 @@ jobs:
       - name: Publicar y verificar la descarga móvil
         run: |
           zip -9 Digi_0.8.1.zip Digi.apk
-          gh release create v0.8.1 Digi.apk Digi_0.8.1.zip --latest --target c753dc349821f18629370e7ec73d4153265b4ddf --title 'Digi 0.8.1 · Experimentos en una sesión' --notes 'En Mente → Experimentos pulsa Iniciar y gira el teléfono con cada tono. Al finalizar, exporta un resumen de ambos laboratorios a GitHub o guarda el informe completo en un único JSON local.'
+          if ! gh release view v0.8.1 >/dev/null; then
+            gh release create v0.8.1 Digi.apk Digi_0.8.1.zip --latest --target c753dc349821f18629370e7ec73d4153265b4ddf --title 'Digi 0.8.1 · Experimentos en una sesión' --notes 'En Mente → Experimentos pulsa Iniciar y gira el teléfono con cada tono. Al finalizar, exporta un resumen de ambos laboratorios a GitHub o guarda el informe completo en un único JSON local.'
+          fi
           mkdir -p check
           curl -fsSL --retry 3 https://github.com/Alazar-pi/Digi_pomodoro/releases/download/v0.8.1/Digi.apk -o check/Digi.apk
           cmp check/Digi.apk Digi.apk
           gh release download v0.8.1 -p Digi_0.8.1.zip -D check
           unzip -p check/Digi_0.8.1.zip Digi.apk | cmp - Digi.apk
           for i in 1 2 3 4 5; do
-            if curl -fsSL https://api.github.com/repos/Alazar-pi/Digi_pomodoro/releases/latest > latest.json && jq -e --arg hash "sha256:$(sha256sum Digi.apk | cut -d ' ' -f 1)" '.tag_name=="v0.8.1" and any(.assets[]; .name=="Digi.apk" and .digest==$hash)' latest.json; then exit 0; fi
+            if gh api repos/Alazar-pi/Digi_pomodoro/releases/latest > latest.json && jq -e --arg hash "sha256:$(sha256sum Digi.apk | cut -d ' ' -f 1)" '.tag_name=="v0.8.1" and any(.assets[]; .name=="Digi.apk" and .digest==$hash)' latest.json; then exit 0; fi
             sleep 10
           done
           exit 1
