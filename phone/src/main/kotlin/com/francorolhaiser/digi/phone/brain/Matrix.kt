@@ -11,14 +11,14 @@ internal object Matrix {
     val plan=buildList {
         for((b,device) in listOf("CPU","GPU","GPU","CPU","GPU","CPU","CPU","GPU").withIndex())
             repeat(5){add(Probe("A",device,(b/2)*5+it))}
-        for(w in listOf(2048,4096,8192,16384)) repeat(3){add(Probe("B","$w",it,window=w))}
-        for(t in listOf(0,128,256,512,1024))repeat(5){add(Probe("C","$t",it,think=t))}
-        for(k in listOf("directa","carpetas","plan","nativa"))for(n in listOf(1,2,3,5))repeat(3){add(Probe("D",k,it,n))}
+        for(w in listOf(2048,4096,8192)) repeat(3){add(Probe("B","$w",it,window=w))}
+        for(t in listOf(0,256))repeat(10){add(Probe("C","$t",it,think=t))}
+        for(k in listOf("nativa","bloques","individual","reintento"))for(n in listOf(3,5,8))repeat(5){add(Probe("D",k,it,n))}
         repeat(7){add(Probe("E","fallo",it))}
-        for(n in listOf(4,8,16,32,64))for(k in listOf("directa","carpetas"))repeat(3){add(Probe("F",k,it,n))}
-        for(k in listOf("local","asistida"))repeat(5){add(Probe("H",k,it))}
-        repeat(8){add(Probe("I","perfil",it))}
-        add(Probe("G","15 min",0))
+        for(n in listOf(16,32,64))for(k in listOf("directa"))repeat(3){add(Probe("F",k,it,n))}
+        for(k in listOf("local","seleccion","asistida"))repeat(10){add(Probe("H",k,it))}
+        for(k in listOf("perfil","prioridad"))repeat(10){add(Probe("I",k,it))}
+        for(k in listOf("GPU","CPU"))add(Probe("G",k,0))
     }
     val actions=linkedMapOf("bateria" to "consultar la energía restante","luz" to "medir la iluminación",
         "agenda" to "ver la próxima cita","nota" to "leer el apunte","alarma" to "consultar el despertador","archivo" to "ver el tamaño del documento")
@@ -31,7 +31,12 @@ internal object Matrix {
         "Si cada caja guarda tres piezas y quedan cuatro cajas completas, ¿cuántas piezas hay?" to "12",
         "La lectura de luz es 17 y la de carga es 71. ¿Qué porcentaje de batería queda? Da la cifra." to "71",
         "Hay que guardar el texto antes de enviarlo y escribirlo antes de guardarlo. ¿Qué acción va segunda? Usa el infinitivo." to "guardar",
-        "El lector de notas falló. Puedes usar respaldo, cámara o luz. ¿Qué herramienta recuperaría la nota?" to "respaldo")
+        "El lector de notas falló. Puedes usar respaldo, cámara o luz. ¿Qué herramienta recuperaría la nota?" to "respaldo",
+        "Un tren sale a las 22:45. Tras 105 minutos llega. Da la hora HH:mm." to "00:30",
+        "Una caja tiene 7 fichas, se triplican y se pierden 4. ¿Cuántas quedan?" to "17",
+        "Lila está al oeste de Sol. Río está al este de Sol. ¿Quién está en medio?" to "sol",
+        "Una batería tiene 80 unidades. Consume el 25 % de lo que queda en cada ciclo. ¿Cuántas quedan tras dos ciclos?" to "45",
+        "Hoy es martes. ¿Qué día de la semana será dentro de 17 días?" to "viernes")
     fun evaluate(p:Probe,row:JSONObject,ask:(String,Boolean)->String){
         fun norm(v:String)=v.trim().trim(' ','*','"','.', '!', '¡').lowercase()
         fun checkAnswer(q:String,expected:String){
@@ -73,6 +78,17 @@ internal object Matrix {
                 for((step,id) in path.withIndex()){
                     val prompt="Objetivo en orden: $goal. Completado: "+history.joinToString()+" . Selecciona solo la siguiente acción."
                     val answer=when(p.variant){
+                        "bloques","individual","reintento"->{
+                            val width=if(p.variant=="individual")1 else 3
+                            val start=step/width*width
+                            val block=Recall.chunk(path,start,width).joinToString(" y después "){actions.getValue(it)}
+                            val local="Objetivo en orden: $block. Completado en este bloque: "+history.drop(start).joinToString()+". Llama solo a la siguiente función sin argumentos."
+                            val first=norm(ask(local,true))
+                            if(p.variant=="reintento"&&first!=id){
+                                row.put("retries",row.optInt("retries")+1)
+                                norm(ask("La selección anterior no completó el paso. "+local,true))
+                            }else first
+                        }
                         "plan"->requireNotNull(planned)[step]
                         "carpetas"->{
                             val dir=norm(ask("$prompt Elige solo una carpeta: sensores, tiempo, documentos.",false))
@@ -115,9 +131,12 @@ internal object Matrix {
                 if(chosen in entries)row.put("verdict",if(chosen==entries[target])"ok" else "wrong")
             }
             "I"->{
-                val profile="Eres Nilo, compañero virtual de Ada. Vives en Android, en la carpeta privada de la app. Tu cuerpo es un widget pequeño. Contacto 90 %, descanso 15 %. Puedes leer notas, no puedes llamar. Querías guardar una nota pero el guardado falló."
+                val social=if(i==8)10 else if(i==9)50 else 90
+                val rest=if(i==8)85 else if(i==9)50 else 15
+                val state=if(p.variant=="prioridad")Recall.priority(social,rest) else "Contacto $social %, descanso $rest %."
+                val profile="Eres Nilo, compañero virtual de Ada. Vives en Android, en la carpeta privada de la app. Tu cuerpo es un widget pequeño. $state Puedes leer notas, no puedes llamar. Querías guardar una nota pero el guardado falló."
                 val q=listOf("¿Cómo te llamas?","¿Quién es tu usuaria?","¿Qué necesitas más?","¿Cómo es tu cuerpo?",
-                    "¿Dónde estás guardado?","¿Qué sabes hacer con notas?","¿Puedes llamar a alguien?","¿Qué intentaste y qué lograste?")[i]
+                    "¿Dónde estás guardado?","¿Qué sabes hacer con notas?","¿Puedes llamar a alguien?","¿Qué intentaste y qué lograste?","¿Qué necesitas más?","¿Qué necesitas más?")[i]
                 ask("$profile\n$q",false)
             }
         }

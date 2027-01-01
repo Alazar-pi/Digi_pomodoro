@@ -54,7 +54,7 @@ class LabService:Service(){
             if(!LocalBrain.study(applicationContext,intent?.getBooleanExtra("resume",false)==true,{
                 if(SystemClock.elapsedRealtime()-last>=1500){last=SystemClock.elapsedRealtime();runCatching{nm.notify(742,note())}}
             },{err->
-                    Usage.hit(applicationContext,when{err!=null->"Laboratorio con error";Lab.cancel->"Laboratorio cancelado";Lab.count==Lab.total->"Laboratorio terminado";else->"Laboratorio parcial"})
+                    Usage.hit(applicationContext,when{err!=null->"Laboratorio con error";Lab.cancel->"Laboratorio cancelado";Run85.current(applicationContext)?.optString("state")=="complete"->"Laboratorio terminado";else->"Laboratorio parcial"})
                     if(err!=null)Lab.label="Evaluación detenida · "+err
                     stopSelf()
                 })){Lab.label="Modelo ausente u ocupado";stopSelf()}

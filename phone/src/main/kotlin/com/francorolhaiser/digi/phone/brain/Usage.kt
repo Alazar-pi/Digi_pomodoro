@@ -39,7 +39,7 @@ internal object Usage {
             val sec=p.getLong("ms$k",0)/1000
             "$k · $n · $days · $last"+if(k in pages)" · $sec s" else ""
         }
-        return PublicLab("Digi 0.8.5 · Uso de la interfaz","Desde "+p.getString("since","hoy")+
+        return PublicLab("Digi 0.8.6 · Uso de la interfaz","Desde "+p.getString("since","hoy")+
             "\nControl o evento · usos · días · último día · tiempo visible por pantalla\nCero también puede indicar que el control no estaba disponible.\n\n"+lines)
     }
 }

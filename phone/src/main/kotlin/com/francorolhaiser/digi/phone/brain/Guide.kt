@@ -73,7 +73,7 @@ internal object Guide {
             norm(it.substringBefore('.')) !in setOf("identity","identidad","laboratorio","workspace","workplace","experimentos","lab","brain","guia","digi")}){"Ruta fuera de mis documentos"}
         return s
     }
-    fun steps(text:String)=text.split(Regex("""(?i)\s*(?:;|,?\s+y\s+(?:luego\s+)?(?=muevete|muévete|movete|agranda|achica|hazte|ve a dormir|duerme|descansa|despierta|activa|desactiva|no me molestes|crea|guarda|lee |borra|muestra|oculta))\s*"""))
+    fun steps(text:String)=text.split(Regex("""(?i)\s*(?:;|,?\s+y\s+(?:(?:luego|después|despues)\s+)?(?=consulta|dime|qué |que |cuánto|cuanto|cómo |como |muevete|muévete|movete|agranda|achica|hazte|ve a dormir|duerme|descansa|despierta|activa|desactiva|no me molestes|crea|guarda|lee |borra|muestra|oculta))\s*"""))
     fun parse(raw:String):Action?{
         val original=raw.trim().trimEnd('?','!').replace(Regex("""(?i)^(?:¿|¡)?(?:(?:digi|roko)[, ]+)?(?:(?:por favor|puedes|podés|podrías)[, ]+)?"""),"")
         val s=norm(original).removeSuffix(" por favor").replace("el tamano de tu widget","tu tamano").replace("el tamano del widget","tu tamano")
@@ -123,7 +123,7 @@ internal object Guide {
             has("que modelo (?:usas|utilizas|tienes)|tu modelo activo")->Action("model")
             has("que sabes hacer|tus capacidades|que puedes hacer|tus herramientas")->Action("tools")
             has("tus habilidades|que habilidades")->Action("skills")
-            has("como te sientes|como te sentis|tus instintos|tus necesidades|estas cansado|que necesitas")->Action("state")
+            has("que te hace falta|cual es tu necesidad|que te falta|como te sientes|como te sentis|tus instintos|tus necesidades|estas cansado|que necesitas")->Action("state")
             has("tu diario|que (?:hiciste|estuviste haciendo)|mientras no estaba")->Action("diary")
             has("que recuerdas|que recordas")->Action("memory",s.substringAfter(" de ",s.substringAfter(" sobre ","")))
             has("tu entorno|bateria|version de android")->Action("device")

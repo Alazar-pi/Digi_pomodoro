@@ -28,7 +28,8 @@ internal class PowerPanel {
         val level=battery?.getIntExtra(BatteryManager.EXTRA_LEVEL,-1)?:-1
         val scale=battery?.getIntExtra(BatteryManager.EXTRA_SCALE,0)?:0
         val charge=if(level>=0&&scale>0)"${level*100/scale} %" else "s/d"
-        return "Digi · CPU $percent · RAM ≈ ${Debug.getPss()/1024} MiB\n"+
+        return "Interfaz · CPU $percent · RAM ≈ ${Debug.getPss()/1024} MiB\n"+
+            (LocalBrain.lastWorker.ifEmpty{"Gemma · sin medición"}+"\n")+
             "Teléfono · ${info.availMem/1048576} MiB disponibles\n"+
             "Batería · $charge · $temp · $amps\nEstado térmico · $thermal"
     }

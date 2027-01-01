@@ -600,7 +600,7 @@ class PhoneActivity:Activity(){
         val s=LocalBrain.store(this)
         val box=section(root)
         box.addText("Experimentos · Gemma",20f,ink,true)
-        box.addText("CPU y GPU, contexto, razonamiento, acciones, errores, herramientas, descanso e identidad. Al final mide 15 minutos de carga sostenida. Puede tardar más de una hora. Puedes apagar la pantalla.",13f,secondary)
+        box.addText("Secuencias de hasta 8 acciones, recuerdos de 5 y 15 días simulados, instintos, razonamiento y contexto. Al final mide 15 minutos efectivos en GPU y otros 15 en CPU. Puede tardar más de una hora. Puedes apagar la pantalla.",13f,secondary)
         val result=box.addText("",14f,accent)
         val bar=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal)
         bar.max=Matrix.plan.size
@@ -613,7 +613,7 @@ class PhoneActivity:Activity(){
         }
         val action=box.addButton("Iniciar experimentos",true){
             val old=Run85.current(this)
-            if(old!=null&&old.optString("state")!="complete")
+            if(old!=null&&old.optString("state") !in listOf("complete","degraded"))
                 AlertDialog.Builder(this).setMessage("Hay una sesión parcial. Se retoma el caso pendiente. Una carga sostenida incompleta comienza sus 15 minutos de nuevo.")
                     .setPositiveButton("Continuar"){_,_->launch(true)}.setNeutralButton("Nueva sesión"){_,_->launch(false)}.setNegativeButton("Cerrar",null).show()
             else launch(false)
@@ -627,7 +627,7 @@ class PhoneActivity:Activity(){
                 }}
             }.start()
         }
-        val local=box.addButton("Guardar localmente"){exportJson(76,"Digi-0.8.5-Gemma.json")}
+        val local=box.addButton("Guardar localmente"){exportJson(76,"Digi-0.8.6-Gemma.json")}
         box.addText("La exportación incluye las consignas y respuestas de prueba. No incluye tu chat ni las estadísticas de uso. Guarda o exporta la sesión antes de iniciar otra.",13f,secondary)
         val eight=section(root)
         eight.addText("Ajustes y preferencias",17f,ink,true)
@@ -707,7 +707,7 @@ class PhoneActivity:Activity(){
             else noticeResult(runCatching{hub.change(Action("undo"))}.getOrElse{it.message?:"No se pudo deshacer"})
         }
         box.addButton("Último descanso"){
-            AlertDialog.Builder(this).setTitle(if(store.flag("sleep_generated"))"Resumen del modelo" else "Extracto local")
+            AlertDialog.Builder(this).setTitle(if(store.flag("sleep_generated"))"Citas elegidas por Gemma" else "Extracto local")
                 .setMessage(store.text("last_sleep").ifBlank{"Todavía no hay un resumen."}).setPositiveButton("Cerrar",null).show()
         }
         fold(box)
@@ -767,7 +767,7 @@ class PhoneActivity:Activity(){
         val reading=java.util.concurrent.atomic.AtomicBoolean(false)
         refreshPower={
             val engine=if(s.flag("gpu"))"GPU" else "CPU"
-            report.text="Chat · $engine · 2048 tokens"
+            report.text="Chat · $engine · 2048 tokens\nEmpieza con «Razona» para reservar hasta 256 tokens de razonamiento adicional."
             if(live.isShown&&reading.compareAndSet(false,true)){
                 android.os.AsyncTask.THREAD_POOL_EXECUTOR.execute{
                     val sample=runCatching{meter.read(applicationContext)}.getOrDefault("Consumo no disponible")

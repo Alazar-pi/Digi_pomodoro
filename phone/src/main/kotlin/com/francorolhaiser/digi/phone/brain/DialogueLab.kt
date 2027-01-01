@@ -14,7 +14,7 @@ internal object ConversationPlan {
         val other=label(user).ifBlank{"usuario sin nombre configurado"}
         val identity="Eres $me, compañero digital. Tu interlocutor es $other. "+
             "Habla en español con naturalidad y brevedad. Responde al último mensaje sin inventar acciones, repetir saludos ni preguntar lo ya dicho. "+
-            "Distingue tus experiencias de las de tu interlocutor. Si falta un dato personal, admite que lo desconoces."
+            "Distingue tus experiencias de las de tu interlocutor. Prioriza las correcciones. Si falta un dato personal, admite que lo desconoces."
         val refs=Evidence.fit(memory.lines(),530)
         val body=Evidence.fit(state.lines(),300)
         val system=identity+(if(body.isBlank())"" else "\nEstado de $me:\n$body")+
@@ -43,7 +43,7 @@ internal object ConversationPlan {
 }
 
 internal object Evidence {
-    private val personal=Regex("""\b(recuerda|recorda|acuerdate|me gusta[n]?|prefiero|mi|mis|vivo en|estudio|soy|quiero|quedo pendiente|tengo|me hizo|me encanta|planeo|necesito|ayer|hoy|manana)\b""")
+    private val personal=Regex("""\b(recuerda|recorda|acuerdate|me gusta[n]?|prefiero|mi|mis|vivo en|estudio|soy|quiero|quedo pendiente|tengo|me hizo|me encanta|corrijo|correccion|me equivoque|disfruto|planeo|necesito|ayer|hoy|manana)\b""")
     private val stop="como cual cuales que donde cuando porque quien para por con las los del esta este una unos unas quiero llama llamo llamas nombre sabes dime recuerdas decir dije sobre era tengo puedo puedes gusta hoy ayer manana".split(" ").toSet()
     fun accepts(s:String):Boolean {
         val n=Guide.norm(s)

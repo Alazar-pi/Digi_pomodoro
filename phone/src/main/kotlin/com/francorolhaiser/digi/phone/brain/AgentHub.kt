@@ -71,7 +71,7 @@ internal class AgentHub(val c:Context,val s:BrainStore){
     }
     fun feel():String{
         val n=LocalBrain.needs(c)
-        return "Necesidad de socializar "+n.social+" %, exploración pausada al "+n.exploration+" %, descansar "+n.rest+" %. Cuerpo · "+FloatingDigiService.bodyState
+        return Recall.priority(n.social,n.rest)+" Cuerpo · "+FloatingDigiService.bodyState
     }
     private fun query(a:Action):String{
         val tools=AgentTools(c,s)
@@ -85,7 +85,7 @@ internal class AgentHub(val c:Context,val s:BrainStore){
             "model"->LocalBrain.modelLabel(c)
             "help"->read("leer_ayuda")+"\n"+Guide.page("")
             "tools"->"Puedo ajustar mi tamaño, posición, sonido y señales, descansar, guardar notas y deshacer cambios. Consultas disponibles · "+read("capacidades")
-            "memory"->if(a.arg.length>=2)tools.execute("recuerdos",JSONObject().put("consulta",a.arg.take(80))) else
+            "memory"->if(a.arg=="mi")s.recall("qué recuerdas de mí").ifBlank{s.extract().ifBlank{"No encontré recuerdos."}} else if(a.arg.length>=2)tools.execute("recuerdos",JSONObject().put("consulta",a.arg.take(80))) else
                 s.rows("autobiography",3).joinToString("\n"){it.optString("text")}.take(900).ifBlank{"Sin recuerdos consolidados."}
             "diary"->s.rows("diary",5).joinToString("\n"){it.optString("kind")+" · "+it.optString("text").take(155)}.ifBlank{"No registré actividades recientes."}
             "skills"->read("habilidades")
@@ -93,23 +93,22 @@ internal class AgentHub(val c:Context,val s:BrainStore){
             else->error("Consulta desconocida")
         }
     }
-    fun run(raw:String,name:String,alive:()->Boolean,progress:(String)->Unit,choose:(String)->String,sleep:()->Unit):String?{
+    fun run(raw:String,name:String,alive:()->Boolean,progress:(String)->Unit,choose:(String)->String?,sleep:()->Unit):String?{
         val text=raw.trim().let{if(it.startsWith("$name,",true)||it.startsWith("$name ",true))it.drop(name.length+1).trim() else it}
         val literal=Regex("(?i)^(?:guarda|crea|añade|edita|escribe|agrega)").containsMatchIn(text)&&':' in text
         val parts=if(literal)listOf(text) else Guide.steps(text)
         val actions=parts.map{Guide.parse(it)}
-        val plan=if(actions.all{it!=null})actions.filterNotNull() else {
-            if(actions.any{it!=null})return "No entendí todos los pasos. Pídelos por separado."
-            val q=Guide.norm(text)
-            if(!Regex("""\b(tu widget|tu configuracion|tus funciones|tu tamano|tu version|tu almacenamiento|tu memoria|tu bateria|tus herramientas|tu modelo|tu estado|tus archivos|tu carpeta|tus habilidades|tu aspecto)\b""").containsMatchIn(q))return null
+        val plan=mutableListOf<Action>()
+        for((i,known) in actions.withIndex()){
+            if(known!=null){plan.add(known);continue}
+            val q=Guide.norm(parts[i])
+            val related=Regex("""\b(tu widget|tu configuracion|tus funciones|tu tamano|tu version|tu almacenamiento|tu memoria|tu bateria|tus herramientas|tu modelo|tu estado|tus archivos|tu carpeta|tus habilidades|tu aspecto|tu energia|tus instintos|tu postura|tus recuerdos|tu actividad)\b""").containsMatchIn(q)
+            if(!related)return if(parts.size==1)null else if(actions.any{it!=null}||plan.isNotEmpty())"No entendí todos los pasos. Pídelos por separado." else null
             if(!LocalBrain.hasModel(c))return "Para interpretar esa consulta necesito el modelo de chat."
-            val cache="route_"+(q.hashCode() and 31)
-            val cached=s.text(cache).takeIf{it in Guide.readOnly&&s.text(cache+"_q")==q}
-            val selected=cached?.let{Action(it)}?:Guide.browse(text){
-                check(alive());progress("Consultando guía");choose(it)
-            }?:return "Necesito una orden más precisa. Prueba «agranda tu widget» o «qué modelo usas»."
-            s.put(cache,selected.id);s.put(cache+"_q",q)
-            listOf(selected)
+            check(alive());progress("Eligiendo consulta "+(i+1))
+            val id=choose(parts[i])
+            if(id==null||id !in Guide.readOnly)return "No pude verificar la consulta. Prueba pedir un paso por vez."
+            plan.add(Action(id))
         }
         if(plan.dropLast(1).any{it.id=="sleep"})return "Pídeme dormir al final de la secuencia."
         val results=mutableListOf<String>()
@@ -137,4 +136,3 @@ internal class AgentHub(val c:Context,val s:BrainStore){
     }
     companion object { private val lock=Any() }
 }
-

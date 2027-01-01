@@ -102,7 +102,7 @@ internal class BrainStore(context:Context,scope:String=StorageContract.COGNITION
             append("memory_pending",JSONObject().put("time",System.currentTimeMillis()).put("kind","Usuario").put("text",message.take(500)),128)
         }
     }
-    @Synchronized fun consolidateMemory(summary:String="",now:Long=System.currentTimeMillis()){
+    @Synchronized fun consolidateMemory(summary:String="",now:Long=System.currentTimeMillis(),chosen:List<String> = emptyList()){
         val previous=rows("autobiography",256)
         val candidates=rows("memory_pending",128)+rows("diary",64).filter{it.optString("kind")=="Habilidad desbloqueada"||it.optString("kind")=="Actividad compartida"}
         val reviewed=if(summary.isBlank())emptyList()else listOf(JSONObject().put("time",now).put("kind","Resumen de descanso").put("text",summary.take(850)))
@@ -110,12 +110,23 @@ internal class BrainStore(context:Context,scope:String=StorageContract.COGNITION
         val a=JSONArray();merged.forEach{a.put(it)}
         // Atomic transition: if the commit fails, the pending queue remains intact.
         check(p.edit().putString("autobiography",a.toString()).putString("memory_pending","[]")
-            .putString("last_sleep",summary).putBoolean("sleep_generated",false).putString("active_chat","[]").putString("chat_notes","[]")
+            .putString("last_sleep",summary).putBoolean("sleep_generated",chosen.isNotEmpty())
+            .putString("sleep_focus",JSONArray((chosen+focus()).distinct().take(12)).toString()).putString("active_chat","[]").putString("chat_notes","[]")
             .putInt("chat_tokens",0).putBoolean("chat_estimated",false).putLong("rested_at",now).putInt("wake_turns",0).commit()){"No se pudo confirmar la consolidación"}
     }
     fun facts()=(rows("autobiography",256)+rows("memory_pending",128))
         .filter{it.optString("kind")=="Usuario"}.map{it.optString("text")}.filter{Evidence.accepts(it)}
-    fun recall(message:String)=Evidence.fit(Evidence.rank(message,facts()).map{"«"+it+"»"},530)
+    fun focus():List<String>{
+        val list=array("sleep_focus")
+        return (0 until list.length()).map{list.optString(it)}.filter{it.isNotBlank()}
+    }
+    fun recall(message:String):String{
+        val facts=facts()
+        val selected=focus()
+        val matches=Recall.rank(message,facts,selected)
+        val use=if(matches.isEmpty()&&Guide.norm(message) in listOf("que sabes de mi","que recuerdas de mi","que recordas de mi"))Recall.current(facts).asReversed().filter{it in selected}.take(3) else matches
+        return Evidence.fit(use.map{"«"+it+"»"},530)
+    }
     fun extract():String{
         val pending=rows("memory_pending",128).map{it.optString("text")}
         val messages=working().filter{it.optString("role")=="Tú"}.map{it.optString("text")}.filter{Evidence.accepts(it)}
@@ -143,4 +154,3 @@ internal class BrainStore(context:Context,scope:String=StorageContract.COGNITION
         put("diary",ordered.toString())
     }
 }
-

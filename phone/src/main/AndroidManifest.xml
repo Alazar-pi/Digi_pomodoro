@@ -12,6 +12,7 @@
     <application android:allowBackup="false" android:usesCleartextTraffic="false" android:label="Digi" android:icon="@mipmap/ic_launcher" android:theme="@android:style/Theme.Material.NoActionBar" android:supportsRtl="true">
         <provider android:name="com.francorolhaiser.digi.phone.UpdateProvider" android:authorities="com.francorolhaiser.digipomodoro.v06betapreview.updates" android:exported="false" android:grantUriPermissions="true"/>
         <receiver android:name="com.francorolhaiser.digi.phone.DigiWidget" android:exported="false" android:label="Digi"><intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter><meta-data android:name="android.appwidget.provider" android:resource="@xml/digi_widget"/></receiver>
+        <service android:name="com.francorolhaiser.digi.phone.brain.InferenceService" android:process=":gemma" android:exported="false"/>
         <service android:name="com.francorolhaiser.digi.phone.brain.LabService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-started offline model evaluation with progress and cancellation"/>
         </service>
