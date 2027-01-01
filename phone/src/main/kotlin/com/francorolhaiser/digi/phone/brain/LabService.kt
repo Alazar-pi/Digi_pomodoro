@@ -12,6 +12,7 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal object Lab {
+    @Volatile var keepScreen=false
     @Volatile var total=Trials.total
     val running=AtomicBoolean(false)
     @Volatile var cancel=false
@@ -52,6 +53,7 @@ class LabService:Service(){
             var last=0L
             Usage.hit(applicationContext,"Laboratorio iniciado")
             if(!LocalBrain.study(applicationContext,intent?.getBooleanExtra("resume",false)==true,{
+                if(lock?.isHeld==false)lock?.acquire(14400000L)
                 if(SystemClock.elapsedRealtime()-last>=1500){last=SystemClock.elapsedRealtime();runCatching{nm.notify(742,note())}}
             },{err->
                     Usage.hit(applicationContext,when{err!=null->"Laboratorio con error";Lab.cancel->"Laboratorio cancelado";Run85.current(applicationContext)?.optString("state")=="complete"->"Laboratorio terminado";else->"Laboratorio parcial"})
@@ -63,7 +65,7 @@ class LabService:Service(){
     }
     override fun onDestroy(){
         if(owner){
-            Lab.cancel=true
+            Lab.keepScreen=false;Lab.cancel=true
             lock?.takeIf{it.isHeld}?.release()
             Lab.running.set(false)
         }

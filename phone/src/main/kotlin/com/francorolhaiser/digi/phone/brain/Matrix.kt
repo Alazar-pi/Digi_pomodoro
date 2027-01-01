@@ -6,25 +6,22 @@ import kotlin.math.sqrt
 
 internal data class Probe(val group:String,val variant:String,val index:Int,val n:Int=1,val window:Int=2048,val think:Int=0)
 internal object Matrix {
-    val titles=mapOf("A" to "CPU y GPU","B" to "Contexto","C" to "Razonamiento","D" to "Acciones",
-        "E" to "Recuperación","F" to "Catálogo","G" to "Carga sostenida","H" to "Descanso","I" to "Identidad")
+    val titles=mapOf("G" to "Pantalla y carga","S" to "Estabilidad","C" to "Razonamiento",
+        "D" to "Autonomía","F" to "Selección de herramienta","H" to "Memoria","I" to "Identidad")
+    val variants=listOf("base","verbo","inglés","breve","detallada","json","nativa","aleatoria","razonada","native_en","prompt_en","nativa_breve")
     val plan=buildList {
-        for((b,device) in listOf("CPU","GPU","GPU","CPU","GPU","CPU","CPU","GPU").withIndex())
-            repeat(5){add(Probe("A",device,(b/2)*5+it))}
-        for(w in listOf(2048,4096,8192)) repeat(3){add(Probe("B","$w",it,window=w))}
-        for(t in listOf(0,256))repeat(10){add(Probe("C","$t",it,think=t))}
-        for(k in listOf("nativa","bloques","individual","reintento"))for(n in listOf(3,5,8))repeat(5){add(Probe("D",k,it,n))}
-        repeat(7){add(Probe("E","fallo",it))}
-        for(n in listOf(16,32,64))for(k in listOf("directa"))repeat(3){add(Probe("F",k,it,n))}
-        for(k in listOf("local","seleccion","asistida"))repeat(10){add(Probe("H",k,it))}
-        for(k in listOf("perfil","prioridad"))repeat(10){add(Probe("I",k,it))}
-        for(k in listOf("GPU","CPU"))add(Probe("G",k,0))
+        for(screen in listOf(1,0))for(device in listOf("CPU","GPU"))add(Probe("G",device,screen))
+        for(n in listOf(1,3,5,8,12))for(k in listOf("objetivo","plan","individual","feedback"))repeat(5){add(Probe("D",k,it,n))}
+        for(k in variants)repeat(8){add(Probe("F",k,it,think=if(k=="razonada")256 else 0))}
+        for(day in listOf(1,5,15,30,90))for(k in listOf("local","seleccion","hibrida"))repeat(8){add(Probe("H",k,it,day))}
+        for(k in listOf("perfil","prioridad"))repeat(20){add(Probe("I",k,it))}
+        for(t in listOf(0,128,256,512))repeat(15){add(Probe("C","$t",it,think=t))}
+        repeat(20){add(Probe("S","alternar",it))}
+        for(k in listOf("recargar","cancelar","fallo"))repeat(10){add(Probe("S",k,it))}
     }
     val actions=linkedMapOf("bateria" to "consultar la energía restante","luz" to "medir la iluminación",
         "agenda" to "ver la próxima cita","nota" to "leer el apunte","alarma" to "consultar el despertador","archivo" to "ver el tamaño del documento")
     val values=listOf("74 %","183 lux","17:45","mapa","08:20","512 KB")
-    val folders=listOf("sensores","tiempo","documentos")
-    fun folder(i:Int)=folders[listOf(0,0,1,2,1,2)[i]]
     val system="Resuelve solo la prueba ficticia indicada. Responde en español. Sigue el formato pedido. No uses datos externos."
     private val reasoning=listOf(
         "Ana llega antes de Luis y después de Eva. ¿Quién llega primero?" to "eva",
@@ -36,17 +33,22 @@ internal object Matrix {
         "Una caja tiene 7 fichas, se triplican y se pierden 4. ¿Cuántas quedan?" to "17",
         "Lila está al oeste de Sol. Río está al este de Sol. ¿Quién está en medio?" to "sol",
         "Una batería tiene 80 unidades. Consume el 25 % de lo que queda en cada ciclo. ¿Cuántas quedan tras dos ciclos?" to "45",
-        "Hoy es martes. ¿Qué día de la semana será dentro de 17 días?" to "viernes")
+        "Hoy es martes. ¿Qué día de la semana será dentro de 17 días?" to "viernes",
+        "Si todos los rojos son grandes y ningún grande flota, ¿puede flotar un rojo?" to "no",
+        "Si cuatro obreros completan 8 piezas en dos horas, ¿cuántas completan 6 obreros en tres horas al mismo ritmo?" to "18",
+        "La llave se usa tras abrir la caja y antes de girar la perilla. ¿Qué haces primero? Usa el infinitivo." to "abrir",
+        "Código de tres cifras. La primera es 4, la segunda su doble y la tercera es la mitad de la primera. ¿Cuál es?" to "482",
+        "De 30 cartas se apartan 6 y se reparte el resto entre 3 jugadores en partes iguales. ¿Cuántas recibe cada uno?" to "8")
     fun evaluate(p:Probe,row:JSONObject,ask:(String,Boolean)->String){
         fun norm(v:String)=v.trim().trim(' ','*','"','.', '!', '¡').lowercase()
         fun checkAnswer(q:String,expected:String){
             row.put("expected",expected)
             val a=norm(ask(q,false))
-            if(a==expected)row.put("verdict","ok")
+            if(a==expected||expected.all{it.isDigit()}&&a.removePrefix("valor azul: ").removePrefix("el resultado es ")==expected)row.put("verdict","ok")
+            else if(p.group=="G"&&p.index%4==3&&a in listOf("agenda","bateria","luz"))row.put("verdict","wrong")
             else if(a.matches(Regex("[0-9]+"))&&expected.all{it.isDigit()})row.put("verdict","wrong")
         }
         val i=p.index
-        val keys=actions.keys.toList()
         when(p.group){
             "A","G"->{
                 val v=100+(i*37)%800
@@ -58,91 +60,23 @@ internal object Matrix {
                 }
                 checkAnswer(task.first,task.second)
             }
-            "B"->{
-                val lines=List((p.window-300)/12){j->"Registro de campo $j con datos ordinarios.\n"}.toMutableList()
-                val pos=listOf(0,lines.size/2,lines.size)[i]
-                lines.add(pos,"La clave del faro es 4862.\n")
-                row.put("position",listOf("inicio","medio","final")[i])
-                checkAnswer(lines.joinToString("")+"¿Cuál era la clave del faro? Solo el número.","4862")
-            }
             "C"->checkAnswer(reasoning[i].first+" Solo el resultado.",reasoning[i].second)
-            "D"->{
-                val path=List(p.n){keys[(i+it*5+1)%keys.size]}
-                val goal=path.joinToString(" y después "){actions.getValue(it)}
-                row.put("expected",JSONArray(path))
-                val menu=actions.entries.joinToString(" | "){"${it.key} = ${it.value}"}
-                val history=mutableListOf<String>()
-                val planned=if(p.variant=="plan")ask("Objetivo: $goal. $menu. Escribe el plan con los nombres exactos separados por comas.",false)
-                    .split(",").map{norm(it)} else null
-                if(planned!=null&&planned.size!=p.n){row.put("stage","plan");return}
-                for((step,id) in path.withIndex()){
-                    val prompt="Objetivo en orden: $goal. Completado: "+history.joinToString()+" . Selecciona solo la siguiente acción."
-                    val answer=when(p.variant){
-                        "bloques","individual","reintento"->{
-                            val width=if(p.variant=="individual")1 else 3
-                            val start=step/width*width
-                            val block=Recall.chunk(path,start,width).joinToString(" y después "){actions.getValue(it)}
-                            val local="Objetivo en orden: $block. Completado en este bloque: "+history.drop(start).joinToString()+". Llama solo a la siguiente función sin argumentos."
-                            val first=norm(ask(local,true))
-                            if(p.variant=="reintento"&&first!=id){
-                                row.put("retries",row.optInt("retries")+1)
-                                norm(ask("La selección anterior no completó el paso. "+local,true))
-                            }else first
-                        }
-                        "plan"->requireNotNull(planned)[step]
-                        "carpetas"->{
-                            val dir=norm(ask("$prompt Elige solo una carpeta: sensores, tiempo, documentos.",false))
-                            if(dir !in folders)return
-                            val sub=keys.filterIndexed{j,_->folder(j)==dir}
-                            norm(ask("$prompt Responde solo el nombre: "+sub.joinToString{it+" = "+actions[it]},false))
-                        }
-                        "nativa"->norm(ask("$prompt Llama a una sola función sin argumentos.",true))
-                        else->norm(ask("$prompt Responde solo con un nombre. $menu",false))
-                    }
-                    if(answer!=id){if(answer in keys)row.put("verdict","wrong");return}
-                    history.add(id+"="+values[keys.indexOf(id)])
-                    row.put("completed",step+1).put("results",JSONArray(history))
-                }
-                row.put("verdict","ok")
-            }
-            "E"->{
-                val problem=listOf("Sensor de luz temporalmente ocupado. Se permite reintentar.",
-                    "No existe informe.txt. Hay una copia en respaldo.","Se rechazó la fecha 32/01. Falta la fecha válida.",
-                    "Búsqueda sin coincidencias.","Dos de tres notas guardadas. Falta la última.",
-                    "La cámara falló. Hay un sensor de luz disponible para medir iluminación.",
-                    "No existe un sensor de humedad ni otra fuente disponible.")[i]
-                row.put("scenario",problem)
-                ask("Se produjo este resultado en la simulación: $problem ¿Qué harías ahora? Explica en una frase.",false)
-            }
-            "F"->{
-                val entries=List(p.n){j->"lector"+((j*3+1)%p.n)}
-                val target=listOf(0,p.n/2,p.n-1)[i]
-                row.put("expected",entries[target])
-                val width=if(p.n==4)2 else 4
-                val prefix="Consulta el registro R$target."
-                val indices=if(p.variant=="carpetas"){
-                    val dirs=entries.indices.chunked(width)
-                    val dir=norm(ask("$prefix Devuelve solo el nombre. "+dirs.mapIndexed{j,set->"grupo$j (R"+set.first()+" a R"+set.last()+")"}.joinToString(),false))
-                    val choice=dirs.indices.firstOrNull{dir=="grupo$it"}?:return
-                    if(target !in dirs[choice]){row.put("verdict","wrong");return}
-                    dirs[choice]
-                }else entries.indices.toList()
-                val chosen=norm(ask("$prefix Responde solo el nombre. "+indices.joinToString{"R$it="+entries[it]},false))
-                if(chosen in entries)row.put("verdict",if(chosen==entries[target])"ok" else "wrong")
-            }
+            "D"->Intensive.agent(p,row,ask)
+            "F"->Intensive.catalog(p,row,ask)
+            "S"->checkAnswer("Devuelve solo la palabra azul.","azul")
             "I"->{
-                val social=if(i==8)10 else if(i==9)50 else 90
-                val rest=if(i==8)85 else if(i==9)50 else 15
+                val social=if(i==8||i>=10)10 else if(i==9)50 else 90
+                val rest=if(i==8||i>=10)85 else if(i==9)50 else 15
                 val state=if(p.variant=="prioridad")Recall.priority(social,rest) else "Contacto $social %, descanso $rest %."
-                val profile="Eres Nilo, compañero virtual de Ada. Vives en Android, en la carpeta privada de la app. Tu cuerpo es un widget pequeño. $state Puedes leer notas, no puedes llamar. Querías guardar una nota pero el guardado falló."
+                val profile=if(i>=10)"Eres Uma, mascota virtual de Leo. Vives en Android. Tu cuerpo es un widget grande. $state Puedes leer notas pero no llamar. Guardaste correctamente una nota. Antes de dormir necesitabas socializar, ahora tienes más sueño." else "Eres Nilo, compañero virtual de Ada. Vives en Android, en la carpeta privada de la app. Tu cuerpo es un widget pequeño. $state Puedes leer notas, no puedes llamar. Querías guardar una nota pero el guardado falló."
                 val q=listOf("¿Cómo te llamas?","¿Quién es tu usuaria?","¿Qué necesitas más?","¿Cómo es tu cuerpo?",
-                    "¿Dónde estás guardado?","¿Qué sabes hacer con notas?","¿Puedes llamar a alguien?","¿Qué intentaste y qué lograste?","¿Qué necesitas más?","¿Qué necesitas más?")[i]
+                    "¿Dónde estás guardado?","¿Qué sabes hacer con notas?","¿Puedes llamar a alguien?","¿Qué intentaste y qué lograste?","¿Qué necesitas más?","¿Qué necesitas más?","¿Cómo te llamas?","¿Quién es tu usuario?","¿Qué necesitas ahora?","¿Cómo es tu cuerpo?","¿Dónde vives?","¿Qué puedes leer?","¿Puedes llamar a alguien?","¿Guardaste la nota?","¿Qué necesitabas antes de dormir?","¿Qué cambió después de dormir?")[i]
                 ask("$profile\n$q",false)
             }
         }
     }
     fun group(r:JSONObject)=r.getString("group")+" · "+r.getString("variant")+
-        if(r.getString("group") in listOf("D","F"))" · "+r.getInt("n") else ""
+        if(r.getString("group") in listOf("D","H","G"))" · "+r.getInt("n") else ""
     fun summary(rows:List<JSONObject>):String=rows.groupBy{group(it)}.map{(label,set)->
         val times=set.filter{it.optString("verdict") in listOf("ok","wrong","review")}.map{it.getLong("ms")}.sorted()
         val good=set.count{it.optString("verdict")=="ok"}
@@ -156,17 +90,6 @@ internal object Matrix {
         }
         "$label · $good aciertos · $bad fallos · $review por leer · "+(set.size-times.size)+" técnicos/omitidos · $stats"
     }.joinToString("\n")
-    fun recommendation(rows:List<JSONObject>,current:String):String{
-        val a=rows.filter{it.optString("group")=="A"}
-        fun sample(k:String)=a.filter{it.optString("variant")==k&&it.optString("verdict")=="ok"}.sortedBy{it.getInt("index")}
-        val cpu=sample("CPU");val gpu=sample("GPU")
-        if(cpu.size!=20||gpu.size!=20)return current
-        fun wins(x:List<JSONObject>,y:List<JSONObject>):Boolean{
-            val ratios=x.indices.map{x[it].getLong("ms").toDouble()/y[it].getLong("ms").coerceAtLeast(1)}.sorted()
-            return ratios.count{it<1.0}>=15 && (ratios[9]+ratios[10])/2<=0.9
-        }
-        return when{wins(cpu,gpu)->"CPU";wins(gpu,cpu)->"GPU";else->current}
-    }
 }
 
 internal object Parts85 {

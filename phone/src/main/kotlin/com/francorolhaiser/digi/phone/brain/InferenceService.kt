@@ -73,7 +73,7 @@ class InferenceService:Service(){
                 listOf(TurnMessage.user(pair.getString(0)),TurnMessage.model(pair.getString(1)))
             }
             val think=q.optInt("think")
-            val chat=q.optBoolean("chat")
+            val chat=q.optBoolean("chat")||q.optBoolean("sample")
             val cfg=ConversationConfig(systemInstruction=Contents.of(q.getString("system")),initialMessages=messages,
                 tools=tools,automaticToolCalling=false,
                 samplerConfig=if(chat)SamplerConfig(topK=16,topP=0.8,temperature=0.55) else SamplerConfig(topK=1,topP=1.0,temperature=0.1),
@@ -124,11 +124,13 @@ internal class EngineLink(private val ctx:Context):ServiceConnection{
     }
     fun call(q:JSONObject,limit:Long,alive:()->Boolean):JSONObject{
         val start=SystemClock.elapsedRealtime()
+        var sentAt=0L
         fun receive():String{
             while(true){
                 check(alive()){"Cancelado"}
                 if(SystemClock.elapsedRealtime()-start>=limit)throw TimeoutException("Motor sin respuesta")
-                val event=events.poll(200,TimeUnit.MILLISECONDS)?:continue
+                if(sentAt>0L&&SystemClock.elapsedRealtime()-sentAt>=150L)throw ProbeCancelled()
+                val event=events.poll(if(sentAt>0L)25L else 200L,TimeUnit.MILLISECONDS)?:continue
                 check(event!="lost"){"El motor se cerró"}
                 return event
             }
@@ -142,6 +144,7 @@ internal class EngineLink(private val ctx:Context):ServiceConnection{
             requireNotNull(remote).send(ParcelMessage.obtain().apply{
                 what=1;replyTo=replies;data=Bundle().apply{putString("request",q.toString());putLong("limit",limit)}
             })
+            if(q.optBoolean("cancelProbe"))sentAt=SystemClock.elapsedRealtime()
             val answer=JSONObject(receive())
             if(SystemClock.elapsedRealtime()-start>=limit)throw TimeoutException("Respuesta fuera de tiempo")
             if(answer.has("error"))throw MotorError(answer.getString("error"))
@@ -153,4 +156,5 @@ internal class EngineLink(private val ctx:Context):ServiceConnection{
         }
     }
 }
+internal class ProbeCancelled:Exception()
 internal class MotorError(val kind:String):Exception(kind)

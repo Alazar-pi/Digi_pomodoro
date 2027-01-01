@@ -15,7 +15,8 @@ internal object Recall {
             val t=tokens(f)
             if(kept.none{newer->
                     correction.containsMatchIn(norm(newer))&&
-                    ((norm(f).contains("mi ciudad es ")&&norm(newer).contains("mi ciudad es "))||
+                    ((norm(f).contains("mi color favorito es ")&&norm(newer).contains("mi color favorito es "))||
+                     (norm(f).contains("mi ciudad es ")&&norm(newer).contains("mi ciudad es "))||
                      (age(f)&&age(newer)&&tokens(newer).intersect(t).isNotEmpty())||
                      (norm(f).contains("se llama")&&norm(newer).contains("se llama")&&tokens(newer).intersect(t).size>=2))
                 })kept.add(f)

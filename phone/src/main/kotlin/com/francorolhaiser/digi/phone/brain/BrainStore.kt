@@ -87,10 +87,9 @@ internal class BrainStore(context:Context,scope:String=StorageContract.COGNITION
     fun notes()=rows("chat_notes",12)
     fun carry()=notes().lastOrNull()?.optString("text").orEmpty()
     /** Retain the original evidence, not an invented summary. Only explicit personal information is selected. */
-    @Synchronized fun observeUser(message:String){
+    @Synchronized fun observeUser(message:String,now:Long=System.currentTimeMillis()){
         if(Evidence.accepts(message)){
             val stats=JSONObject(text("reinforcement","{}"))
-            val now=System.currentTimeMillis()
             val day=java.text.SimpleDateFormat("yyyyMMdd",java.util.Locale.US).format(java.util.Date(now))
             val key=java.security.MessageDigest.getInstance("SHA-256").digest(Guide.norm(message).toByteArray()).take(12).joinToString(""){"%02x".format(it)}
             val item=stats.optJSONObject(key)?:JSONObject()
@@ -99,7 +98,7 @@ internal class BrainStore(context:Context,scope:String=StorageContract.COGNITION
             stats.put(key,item)
             if(stats.length()>256)stats.keys().asSequence().minByOrNull{stats.getJSONObject(it).getLong("last")}?.let{stats.remove(it)}
             put("reinforcement",stats.toString())
-            append("memory_pending",JSONObject().put("time",System.currentTimeMillis()).put("kind","Usuario").put("text",message.take(500)),128)
+            append("memory_pending",JSONObject().put("time",now).put("kind","Usuario").put("text",message.take(500)),128)
         }
     }
     @Synchronized fun consolidateMemory(summary:String="",now:Long=System.currentTimeMillis(),chosen:List<String> = emptyList()){

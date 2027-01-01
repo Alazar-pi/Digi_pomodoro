@@ -600,7 +600,7 @@ class PhoneActivity:Activity(){
         val s=LocalBrain.store(this)
         val box=section(root)
         box.addText("Experimentos · Gemma",20f,ink,true)
-        box.addText("Secuencias de hasta 8 acciones, recuerdos de 5 y 15 días simulados, instintos, razonamiento y contexto. Al final mide 15 minutos efectivos en GPU y otros 15 en CPU. Puede tardar más de una hora. Puedes apagar la pantalla.",13f,secondary)
+        box.addText("470 casos · Deja abierta esta pantalla unos 10 minutos para medir CPU y GPU. Cuando se solicite, apaga la pantalla. Si falta una condición, el resto continúa. Puedes retomar las pendientes. Usa el cargador y reserva varias horas.",13f,secondary)
         val result=box.addText("",14f,accent)
         val bar=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal)
         bar.max=Matrix.plan.size
@@ -613,8 +613,8 @@ class PhoneActivity:Activity(){
         }
         val action=box.addButton("Iniciar experimentos",true){
             val old=Run85.current(this)
-            if(old!=null&&old.optString("state") !in listOf("complete","degraded"))
-                AlertDialog.Builder(this).setMessage("Hay una sesión parcial. Se retoma el caso pendiente. Una carga sostenida incompleta comienza sus 15 minutos de nuevo.")
+            if(old!=null&&old.optString("state")!="complete")
+                AlertDialog.Builder(this).setMessage("Continuar conserva las mediciones y los segundos efectivos. Si la sesión terminó con errores, se repiten solo los casos pendientes.")
                     .setPositiveButton("Continuar"){_,_->launch(true)}.setNeutralButton("Nueva sesión"){_,_->launch(false)}.setNegativeButton("Cerrar",null).show()
             else launch(false)
         }
@@ -627,7 +627,7 @@ class PhoneActivity:Activity(){
                 }}
             }.start()
         }
-        val local=box.addButton("Guardar localmente"){exportJson(76,"Digi-0.8.6-Gemma.json")}
+        val local=box.addButton("Guardar localmente"){exportJson(76,"Digi-0.8.7-Gemma.json")}
         box.addText("La exportación incluye las consignas y respuestas de prueba. No incluye tu chat ni las estadísticas de uso. Guarda o exporta la sesión antes de iniciar otra.",13f,secondary)
         val eight=section(root)
         eight.addText("Ajustes y preferencias",17f,ink,true)
@@ -649,6 +649,7 @@ class PhoneActivity:Activity(){
         }
         labRefresh={
             val running=Lab.running.get()
+            box.keepScreenOn=running&&Lab.keepScreen
             val session=Run85.current(this)
             val count=if(running)Lab.count else session?.optInt("next")?:0
             bar.progress=count
@@ -657,7 +658,7 @@ class PhoneActivity:Activity(){
             for(b in listOf(github,local))b.isEnabled=!running&&session!=null
             for(b in listOf(action,cancel,github,local))b.alpha=if(b.isEnabled)1f else .42f
             result.text=when{
-                running->"$count / "+bar.max+" · "+if(Lab.cancel)"Cancelando…" else Lab.label
+                running->"${(count+1).coerceAtMost(bar.max)} / "+bar.max+" · "+if(Lab.cancel)"Cancelando…" else Lab.label
                 Lab.label.startsWith("Evaluación detenida")||Lab.label.startsWith("No se pudo")||Lab.label.startsWith("Modelo ausente")->Lab.label
                 session==null->"Listo para iniciar"
                 else->(if(session.optString("state")=="complete")"Finalizado" else "Parcial")+" · $count / "+bar.max+

@@ -462,12 +462,17 @@ internal object LocalBrain {
                     Unit
                 }){prompt,native,think,trace->
                     val q=JSONObject().put("prompt",prompt).put("system",Matrix.system).put("think",think).put("gpu",gpu).put("window",window)
-                    if(native)q.put("tools",JSONObject().apply{Matrix.actions.forEach{(id,desc)->put(id,desc)}})
+                    q.put("sample",trace.optBoolean("sample")).put("cancelProbe",trace.optBoolean("cancelProbe"))
+                    if(native)q.put("tools",trace.optJSONObject("menu")?:JSONObject().apply{Matrix.actions.forEach{(id,desc)->put(id,desc)}})
                     val time=SystemClock.elapsedRealtime()
                     try{
                         val result=remote(ctx,q,token,if(think>0||prompt.length>4000)150000L else if(trace.optBoolean("soak"))30000L else 60000L,true)
                         result.keys().forEach{id->trace.put(id,result.get(id))}
                         if(native)result.optString("selected") else result.getString("text")
+                    }catch(e:ProbeCancelled){
+                        trace.put("interrupted",true)
+                        SystemClock.sleep(750L)
+                        ""
                     }catch(e:MotorError){trace.put("error",e.kind);throw e}
                     finally{trace.put("ms",SystemClock.elapsedRealtime()-time)}
                 }
