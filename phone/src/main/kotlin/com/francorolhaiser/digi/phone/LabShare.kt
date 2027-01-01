@@ -103,13 +103,13 @@ internal object LabShare {
         val preview=android.widget.TextView(a).apply{text=if(parts.size>1)parts.first() else selected().body;setTextIsSelectable(true)}
         if(parts.size>1){
             preview.text=parts.first()
-            val label=android.widget.TextView(a).apply{text="Part 1 of "+parts.size+" · Se publicarán todas como incidencia y comentarios."}
+            val label=android.widget.TextView(a).apply{text="Part 1 of "+parts.size+" · All parts will be public as an issue and comments."}
             column.addView(label)
             column.addView(android.widget.Button(a).apply{
                 text="Next part"
                 setOnClickListener{
                     page=(page+1)%parts.size
-                    label.text="Part "+(page+1)+" de "+parts.size
+                    label.text="Part "+(page+1)+" of "+parts.size
                     preview.text=parts[page]
                 }
             })
@@ -181,11 +181,11 @@ internal object LabShare {
                     .setPositiveButton("View report"){_,_->browser(a,"https://github.com/$repo/issues/$result")}
                     .setNegativeButton("Close",null).show()
                 else message(a,when(result){
-                    -401->"401 · GitHub rechazó la llave. Revisa si está completa y vigente."
-                    -403->"403 · Revisa Issues → Read and write o espera si GitHub limitó los envíos."
-                    -404->"404 · Comprueba que la llave tenga acceso a Alazar-pi/Digi_pomodoro."
-                    -410->"410 · Las incidencias están desactivadas."
-                    -422->"422 · GitHub rechazó el informe. Guarda una copia local."
+                    -401->"401 · Check the token and its expiration date."
+                    -403->"403 · Check Issues → Read and write, or wait for the rate limit to reset."
+                    -404->"404 · Check token access to Alazar-pi/Digi_pomodoro."
+                    -410->"410 · Issues are disabled."
+                    -422->"422 · Report rejected. Save a local copy."
                     else->"Upload incomplete. Check the token and Issues write permission. Retry to continue."
                 })
             }

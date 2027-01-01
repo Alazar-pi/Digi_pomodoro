@@ -138,17 +138,17 @@ internal object AppUpdates{
                     val raw=input.bufferedReader().use{it.readText()}
                     Release.parse(JSONObject(raw),current)
                 }
-                val note=if(release==null)"" else "Disponible · Digi "+release.version
+                val note=if(release==null)"" else "Available · Digi "+release.version
                 c.getSharedPreferences("updates_"+c.packageManager.getPackageInfo(c.packageName,0).longVersionCode,0).edit().putLong("checked",System.currentTimeMillis()).putString("notice",note).apply()
                 if(release==null){
                     apk(c).delete()
-                    status=if(a==null)"" else "Digi $current está al día."
+                    status=if(a==null)"" else "Digi $current is up to date."
                 }else if(a==null)status=note
                 else{
                     downloading=true
                     stage(c,release)
                     ready=true
-                    status="Digi "+release.version+" verificada. Lista para instalar."
+                    status="Digi "+release.version+" verified. Ready to install."
                 }
             }catch(e:Exception){
                 status=when{

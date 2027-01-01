@@ -47,7 +47,7 @@ internal object LocalBrain {
     fun storage(c:Context):String{
         val file=model(c)
         if(!hasModel(c))return "No model installed. App directory · "+dir(c).absolutePath
-        return "Local model · "+file.absolutePath+"\nTamaño · "+file.length()/1000000+" MB · libres "+file.parentFile?.usableSpace?.div(1000000)+" MB"
+        return "Local model · "+file.absolutePath+"\nSize · "+file.length()/1000000+" MB · free "+file.parentFile?.usableSpace?.div(1000000)+" MB"
     }
     fun modelLabel(c:Context)=if(!hasModel(c))"No model installed." else if(model(c)==internalModel(c))"Imported model · "+model(c).name else "Gemma 4 E2B · "+model(c).name
     @Volatile private var sessionNow:Conversation?=null
@@ -486,7 +486,7 @@ internal object LocalBrain {
             try{
                 Trials.run(ctx,{active(token)},notify,{conversation(ctx,token,it)},
                     {unload()})
-            }finally{unload();instinct="Idle";phase="";status="Evaluación finalizada"}
+            }finally{unload();instinct="Idle";phase="";status="Evaluation complete"}
         },done)
     }
     private fun compactChat(s:BrainStore,token:Long){
@@ -582,7 +582,7 @@ internal object LocalBrain {
         val ctx=c.applicationContext;val s=store(ctx);val invite=s.text("invite")
         if(invite.isBlank()||busy.get()||(accepted&&!hasModel(ctx)))return false
         if(accepted)Social.event(s,"accept") else Social.outcome(s,false)
-        s.put("invite","");s.diary("Sociabilidad",if(accepted)"El usuario aceptó una iniciativa." else "El usuario pospuso o rechazó una iniciativa.")
+        s.put("invite","");s.diary("Sociabilidad",if(accepted)"Invitation accepted." else "Invitation deferred or declined.")
         s.number("social_wait",0,true)
         if(accepted){
             contact(s)
@@ -593,7 +593,7 @@ internal object LocalBrain {
             s.chat("Tú","Accepted · $invite")
             return submit({token->
                 instinct=Instinct.SOCIABILIDAD.name;phase="Chatting"
-                val response=infer(ctx,DigiPrompts.SOCIAL_EVALUATE+" El usuario aceptó. Participa con una respuesta breve al siguiente tema: "+invite,token,180)
+                val response=infer(ctx, "The user accepted. Reply briefly to this topic in English. "+invite,token,180)
                 s.chat(DigiMemory.identity(ctx).name,response);s.diary("Actividad compartida",response);s.number("social_completed",s.number("social_completed")+1,true)
             })
         }
@@ -605,7 +605,7 @@ internal object LocalBrain {
         val now=System.currentTimeMillis()
         Social.expire(s)
         if(s.text("invite").isNotBlank()&&now-s.long("invite_at")>15*Needs.MINUTE){
-            s.put("invite","");s.diary("Sociabilidad","Invitación vencida sin respuesta.")
+            s.put("invite","");s.diary("Sociabilidad","Invitation expired without a reply.")
         }
         if(RestCycle.running)return false
         if(!force&&now-s.long("last_tick")<180_000)return false

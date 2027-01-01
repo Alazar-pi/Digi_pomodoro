@@ -641,6 +641,8 @@ class PhoneActivity:Activity(){
     }
     private fun laboratory(){
         val cards=mutableListOf<Pair<Button,TextView>>()
+        val stamps=LongArray(3){-1L}
+        val sessions=arrayOfNulls<org.json.JSONObject>(3)
         val descriptions=listOf(
             "15–20 min target. Keep this screen open for GPU and CPU. Switch off when prompted. After 6 minutes off, toggle the screen during the final 3 minutes. Watch the notification.",
             "Six five-turn conversations. Includes corrections, follow-up questions and imperfect English.",
@@ -681,7 +683,12 @@ class PhoneActivity:Activity(){
             var any=false
             cards.forEachIndexed{id,(action,result)->
                 val live=running&&Lab.module==id
-                val session=if(live)null else Run85.current(this,id)
+                val stamp=if(live)-1L else Run85.stamp(this,id)
+                if(stamps[id]!=stamp){
+                    stamps[id]=stamp
+                    sessions[id]=if(live)null else Run85.current(this,id)?.apply{remove("rows")}
+                }
+                val session=sessions[id]
                 if(session!=null)any=true
                 action.isEnabled=!running&&!LocalBrain.isBusy()
                 action.alpha=if(action.isEnabled)1f else .45f

@@ -20,6 +20,7 @@ internal object Run85 {
     fun total(id:Int)=listOf(5,30,20)[id]
     private fun file(c:Context,id:Int)=File(c.filesDir,"lab88-$id.json")
     fun current(c:Context,id:Int=Lab.module)=runCatching{JSONObject(file(c,id).readText())}.getOrNull()
+    fun stamp(c:Context,id:Int)=file(c,id).lastModified()
     fun export(c:Context)=JSONObject().put("version","0.8.8").put("labs",JSONArray(names.indices.mapNotNull{current(c,it)}))
     fun report(c:Context):PublicLab{
         val labs=export(c).getJSONArray("labs")
@@ -75,7 +76,15 @@ internal object Run85 {
                     add("Today I saw "+day*7+" clouds.")
                     if(day==25)addAll(listOf("Correction, my dog Bruno is four years old.","Actually my favorite color is blue.","Actually I live in Quito."))
                 }
-                for(f in events){s.observeUser(f,t);s.chat("Tú",f)}
+                for(f in events){
+                    if(improved && !doc.optBoolean("noveltyDone")){
+                        val terms=Guide.norm(f).split(Regex("[^a-z0-9]+")).filter{it.length>=3}.toSet()
+                        val seen=s.facts().map{Guide.norm(it).split(Regex("[^a-z0-9]+")).toSet()}
+                        val similarity=seen.maxOfOrNull{old->terms.intersect(old).size.toDouble()/terms.union(old).size.coerceAtLeast(1)}?:0.0
+                        if(!doc.has("lexicalNovelty"))doc.put("lexicalNovelty",JSONArray())
+                        doc.getJSONArray("lexicalNovelty").put(JSONObject().put("day",day).put("text",f).put("score",1.0-similarity))
+                    }
+                    s.observeUser(f,t);s.chat("Tú",f)}
                 s.meter(0)
                 val before=s.loadPercent()
                 val pool=if(improved)s.important(t).take(5) else Recall.candidates(s.facts()).takeLast(5)
@@ -83,6 +92,7 @@ internal object Run85 {
                 check(s.working().isEmpty()&&s.loadPercent()==0&&!RestCycle.running)
                 if(day==30)doc.put("sleep"+improved,JSONObject().put("days",day).put("before",before).put("after",s.loadPercent()).put("selected",JSONArray(pool)))
             }
+            if(improved)doc.put("noveltyDone",true)
             return BrainStore(c,scope)
         }
         var mem:BrainStore?=null
