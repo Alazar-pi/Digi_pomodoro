@@ -52,12 +52,12 @@ class LabService:Service(){
             startForeground(742,note())
             lock=getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Digi:Lab").apply{acquire(14400000L)}
             var last=0L
-            Usage.hit(applicationContext,"Laboratorio iniciado")
+            Usage.hit(applicationContext,"Lab started")
             if(!LocalBrain.study(applicationContext,intent?.getBooleanExtra("resume",false)==true,{
                 if(lock?.isHeld==false)lock?.acquire(14400000L)
                 if(SystemClock.elapsedRealtime()-last>=1500){last=SystemClock.elapsedRealtime();runCatching{nm.notify(742,note())}}
             },{err->
-                    Usage.hit(applicationContext,when{err!=null->"Laboratorio con error";Lab.cancel->"Laboratorio cancelado";Run85.current(applicationContext)?.optString("state")=="complete"->"Laboratorio terminado";else->"Laboratorio parcial"})
+                    Usage.hit(applicationContext,when{err!=null->"Lab error";Lab.cancel->"Lab cancelled";Run85.current(applicationContext)?.optString("state")=="complete"->"Lab complete";else->"Lab partial"})
                     if(err!=null)Lab.label="Stopped · "+err
                     stopSelf()
                 })){Lab.label="Model missing or busy";stopSelf()}

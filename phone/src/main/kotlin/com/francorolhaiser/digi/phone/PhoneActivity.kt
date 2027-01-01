@@ -112,7 +112,7 @@ class PhoneActivity:Activity(){
             title.text=(if(open)"−   " else "+   ")+key
             title.setTextColor(if(open)accent else ink)
             title.textSize=17f;title.minHeight=dp(48);title.gravity=Gravity.CENTER_VERTICAL
-            title.contentDescription=key+if(open)", contraer" else ", ampliar"
+            title.contentDescription=key+if(open)", collapse" else ", expand"
             for(j in 1 until box.childCount)box.getChildAt(j).visibility=if(open)View.VISIBLE else View.GONE
         }
         tracked[title]=key
@@ -477,7 +477,6 @@ class PhoneActivity:Activity(){
             }
             box.addView(bar,LinearLayout.LayoutParams(-1,dp(10)).apply{bottomMargin=dp(8)})
             val act=button("Download",true){
-                Usage.hit(c,"Model "+i+" gestionar")
                 when{
                     t.id(c)>0->AlertDialog.Builder(c).setTitle("Cancel previous download?").setMessage("Android may remove partial data.").setNegativeButton("Back",null).setPositiveButton("Cancel download"){_,_->t.cancel(c)}.show()
                     t.running(c)->t.pause(c)
@@ -486,8 +485,7 @@ class PhoneActivity:Activity(){
                 refreshBrain()
             }
             val clear=button("Discard"){
-                Usage.hit(c,"Model "+i+" descartar")
-                AlertDialog.Builder(c).setTitle("Discard partial file?").setMessage("Download progress will be lost."+t.label+".").setNegativeButton("Back",null).setPositiveButton("Discard"){_,_->
+                AlertDialog.Builder(c).setTitle("Discard partial file?").setMessage("Download progress will be lost for "+t.label+".").setNegativeButton("Back",null).setPositiveButton("Discard"){_,_->
                     if(!t.running(c)&&t.id(c)<=0){
                         if(t.file(c)?.delete()==true)t.note(c,"Not installed")
                         refreshBrain()

@@ -56,6 +56,7 @@ internal class Greeting(private val c:Context,private val wm:WindowManager){
             prompt=text;shown=at;deadline=SystemClock.elapsedRealtime()+12000L
             if(reply)return
             s.putLong("invite_shown",at)
+            com.francorolhaiser.digi.phone.brain.Usage.hit(c,"Automatic greeting")
             com.francorolhaiser.digi.phone.brain.Social.shown(s)
         }
     }

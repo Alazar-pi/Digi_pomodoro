@@ -15,17 +15,17 @@ internal class AgentTools(val c:Context,val s:BrainStore){
     private class Spec(val description:String,val read:(String)->String)
     private val registry=linkedMapOf<String,Spec>()
     init{
-        if(!help.exists())help.writeText("Digi puede observar su estado y consultar sus habilidades. Las acciones requieren validación.")
-        registry["capacidades"]=Spec("Enumera las herramientas disponibles"){registry.keys.joinToString()}
-        registry["estado"]=Spec("Consulta identidad, instinto y estado corporal"){
+        if(!help.exists())help.writeText("Digi can check its state and list its skills. Actions require validation.")
+        registry["capacidades"]=Spec("List tools"){registry.keys.joinToString()}
+        registry["estado"]=Spec("Check identity, instinct and body"){
             DigiMemory.identity(c).name+" · "+LocalBrain.instinct+" · "+FloatingDigiService.bodyState}
-        registry["archivos"]=Spec("Enumera archivos propios y tamaños"){
-            "ayuda: ${help.length()} bytes, modelo principal: ${LocalBrain.modelSize(c)} bytes, Qwen: ${if(Qwen.ready(c))Qwen.size else 0} bytes"}
-        registry["leer_ayuda"]=Spec("Lee el documento propio de ayuda"){help.readText().take(300)}
-        registry["entorno"]=Spec("Consulta entorno Android y batería"){
-            "Android ${android.os.Build.VERSION.SDK_INT}, flotante: ${Settings.canDrawOverlays(c)}, batería: ${DeviceResources.read(c).battery}"}
-        registry["habilidades"]=Spec("Lista habilidades verificadas"){s.recipes().joinToString{it.id}.ifBlank{"Sin habilidades verificadas"}}
-        registry["recuerdos"]=Spec("Consulta recuerdos locales con una palabra clave"){s.recall(it).ifBlank{"Sin coincidencias"}}
+        registry["archivos"]=Spec("List app files and sizes"){
+            "help: ${help.length()} bytes, main model: ${LocalBrain.modelSize(c)} bytes, Qwen: ${if(Qwen.ready(c))Qwen.size else 0} bytes"}
+        registry["leer_ayuda"]=Spec("Read help"){help.readText().take(300)}
+        registry["entorno"]=Spec("Check Android and battery"){
+            "Android ${android.os.Build.VERSION.SDK_INT}, overlay: ${Settings.canDrawOverlays(c)}, battery: ${DeviceResources.read(c).battery}"}
+        registry["habilidades"]=Spec("List verified skills"){s.recipes().joinToString{it.id}.ifBlank{"No verified skills"}}
+        registry["recuerdos"]=Spec("Find local memories by keyword"){s.recall(it).ifBlank{"No matches"}}
     }
     fun catalog()=registry.entries.joinToString("\n"){it.key+(if(it.key=="recuerdos")"(consulta)" else "()")+" — "+it.value.description}
     fun nativeTools()=registry.map{(id,spec)->tool(object:OpenApiTool{

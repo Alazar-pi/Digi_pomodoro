@@ -4,7 +4,7 @@ internal enum class Signal(val title:String,val mark:String) {
     TIRED("High context","Z"), FULL("Almost full","ZZ"),
     REST("Resting","Z"), LEARN("Learning"," + "), THINK("Thinking","…"),
     DISCOVER("Exploring","?"), INVITE("Wants to talk","!"), READY("Available",""),
-    SETUP("Set up chat",""), TALK("Conversando","…")
+    SETUP("Set up chat",""), TALK("Chatting","…")
 }
 
 internal fun signal(sleep:Boolean,busy:Boolean,drive:String,phase:String,invite:Boolean,model:Boolean):Signal=when{

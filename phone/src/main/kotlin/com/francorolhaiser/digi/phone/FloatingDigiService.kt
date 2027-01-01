@@ -346,9 +346,9 @@ class FloatingDigiService:Service(){
                     moved->Unit
                     held>=650L->{
                         resetTaps();decide(Event.MANUAL_POSE);saveBody()
-                        poseNoticeUntil=SystemClock.elapsedRealtime()+1700L
+                        com.francorolhaiser.digi.phone.brain.Usage.hit(context,"Widget · pose");poseNoticeUntil=SystemClock.elapsedRealtime()+1700L
                     }
-                    taps.tap(e.eventTime)==TapSeries.Action.ESCAPE->breakFree()
+                    taps.tap(e.eventTime)==TapSeries.Action.ESCAPE->{com.francorolhaiser.digi.phone.brain.Usage.hit(context,"Widget · burst");breakFree()}
                     else->this@FloatingDigiService.handler.postDelayed(finishTaps,taps.delay)
                 }
                 invalidate()
