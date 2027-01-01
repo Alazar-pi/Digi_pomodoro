@@ -56,10 +56,10 @@ internal object AppUpdates{
         private set
     fun enabled()=!busy||downloading
     fun button()=when{
-        downloading->"Cancelar"
-        busy->"Consultando…"
-        ready->"Instalar"
-        else->"Actualizar"
+        downloading->"Cancel"
+        busy->"Checking…"
+        ready->"Install"
+        else->"Update"
     }
     private fun <T> read(address:String,block:(InputStream)->T):T{
         var u=URL(address)
@@ -80,7 +80,7 @@ internal object AppUpdates{
                 }
             }finally{connection.disconnect()}
         }
-        error("Demasiadas redirecciones")
+        error("Too many redirects")
     }
     private fun verify(c:Context,f:File,r:Release){
         val pm=c.packageManager
@@ -108,7 +108,7 @@ internal object AppUpdates{
                     }
                 }
             }
-            status="Verificando actualización…"
+            status="Verifying update…"
             require(received==r.bytes && hash.digest().joinToString(""){"%02x".format(it)}==r.hash)
             verify(c,part,r)
             check(!cancel && part.renameTo(apk(c)))
@@ -124,13 +124,13 @@ internal object AppUpdates{
         start(c,null)
     }
     fun tap(a:Activity){
-        if(downloading){cancel=true;status="Cancelando…";return}
+        if(downloading){cancel=true;status="Cancelling…";return}
         if(busy)return
         if(ready&&apk(a).exists())install(a) else start(a.applicationContext,a)
     }
     private fun start(c:Context,a:Activity?){
         busy=true;cancel=false;ready=false
-        status="Consultando GitHub…"
+        status="Checking GitHub…"
         worker.execute{
             try{
                 val current=requireNotNull(c.packageManager.getPackageInfo(c.packageName,0).versionName)
@@ -152,9 +152,9 @@ internal object AppUpdates{
                 }
             }catch(e:Exception){
                 status=when{
-                    cancel->"Descarga cancelada."
-                    e is IllegalArgumentException->"No se pudo verificar la actualización. Instalación bloqueada."
-                    else->"No se pudo actualizar desde GitHub. Toca Actualizar para reintentar."
+                    cancel->"Download cancelled."
+                    e is IllegalArgumentException->"Could not verify the update."
+                    else->"Update failed. Try again."
                 }
             }finally{
                 downloading=false;busy=false
@@ -168,7 +168,7 @@ internal object AppUpdates{
         if(!waiting)return
         waiting=false
         if(a.packageManager.canRequestPackageInstalls())install(a)
-        else status="Autoriza a Digi para instalar actualizaciones y toca Instalar."
+        else status="Allow Digi to install updates, then return."
     }
     private fun install(a:Activity){
         try{
@@ -179,6 +179,6 @@ internal object AppUpdates{
             }
             a.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri(a),"application/vnd.android.package-archive")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-        }catch(e:Exception){waiting=false;status="Android no pudo abrir el instalador. Revisa los permisos."}
+        }catch(e:Exception){waiting=false;status="Android could not open the installer."}
     }
 }

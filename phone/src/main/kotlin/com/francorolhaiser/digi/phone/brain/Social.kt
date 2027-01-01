@@ -4,7 +4,7 @@ import java.util.Calendar
 import kotlin.math.*
 import org.json.JSONObject
 
-/** Observational only. Never writes to the controller's contact or initiative keys. */
+/** Local scheduling only, no model updates. */
 internal object Social {
     const val minute=60000L
     const val window=30*24*60*minute
@@ -32,6 +32,16 @@ internal object Social {
     }
     private fun log(s:BrainStore,t:Long,kind:String,row:JSONObject){
         s.append("social_trace",row.put("type",kind).put("time",t),1500)
+    }
+    fun allowed(s:BrainStore,t:Long):Boolean{
+        val since=t-s.long("invite_at")
+        if(since<90*minute)return false
+        val outcomes=events(s,t).filter{it.optString("type")=="outcome"}
+        val slot=outcomes.filter{it.optInt("hour")/4==hour(t)/4}
+        val declines=outcomes.asReversed().takeWhile{!it.optBoolean("accepted")}.size
+        val probability=(1.0+slot.count{it.optBoolean("accepted")})/(2+slot.size)
+        val pause=when{declines>=3->720;declines>=2->360;else->90}
+        return since>=pause*minute&&(slot.size<3||probability>=0.35||since>=24*60*minute)
     }
     private fun finish(s:BrainStore,t:Long){
         val last=s.long("shadow_last")

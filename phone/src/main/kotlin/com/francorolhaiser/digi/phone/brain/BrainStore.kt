@@ -5,6 +5,7 @@ import com.francorolhaiser.digi.phone.storage.StorageContract
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Date
 
 /** Bounded private memory, kept separately from v0.55 identity and avoidance. */
 internal class BrainStore(context:Context,scope:String=StorageContract.COGNITION){
@@ -87,31 +88,78 @@ internal class BrainStore(context:Context,scope:String=StorageContract.COGNITION
     fun notes()=rows("chat_notes",12)
     fun carry()=notes().lastOrNull()?.optString("text").orEmpty()
     /** Retain the original evidence, not an invented summary. Only explicit personal information is selected. */
+    private fun idOf(value:String)=java.security.MessageDigest.getInstance("SHA-256").digest(Guide.norm(value).toByteArray()).take(12).joinToString(""){"%02x".format(it)}
+    private fun signals()=JSONObject(text("reinforcement","{}"))
+    fun stats(value:String)=signals().optJSONObject(idOf(value))?:JSONObject()
+    fun inspection()=Recall.current(facts()).asReversed()
     @Synchronized fun observeUser(message:String,now:Long=System.currentTimeMillis()){
-        if(Evidence.accepts(message)){
-            val stats=JSONObject(text("reinforcement","{}"))
-            val day=java.text.SimpleDateFormat("yyyyMMdd",java.util.Locale.US).format(java.util.Date(now))
-            val key=java.security.MessageDigest.getInstance("SHA-256").digest(Guide.norm(message).toByteArray()).take(12).joinToString(""){"%02x".format(it)}
-            val item=stats.optJSONObject(key)?:JSONObject()
-            if(day!=item.optString("day"))item.put("days",item.optInt("days")+1)
-            item.put("day",day).put("last",now)
-            stats.put(key,item)
-            if(stats.length()>256)stats.keys().asSequence().minByOrNull{stats.getJSONObject(it).getLong("last")}?.let{stats.remove(it)}
-            put("reinforcement",stats.toString())
-            append("memory_pending",JSONObject().put("time",now).put("kind","Usuario").put("text",message.take(500)),128)
+        if(!Evidence.accepts(message))return
+        val stats=signals()
+        val day=java.text.SimpleDateFormat("yyyyMMdd",java.util.Locale.US).format(Date(now))
+        val key=idOf(message)
+        val item=stats.optJSONObject(key)?:JSONObject().put("first",now).put("source","Chat")
+        if(day!=item.optString("day"))item.put("days",item.optInt("days")+1)
+        item.put("day",day).put("last",now).put("mentions",item.optInt("mentions")+1)
+        stats.put(key,item)
+        if(stats.length()>384)stats.keys().asSequence().filterNot{stats.getJSONObject(it).optBoolean("pin")}.minByOrNull{stats.getJSONObject(it).optLong("last")}?.let{stats.remove(it)}
+        put("reinforcement",stats.toString())
+        append("memory_pending",JSONObject().put("time",now).put("kind","Usuario").put("text",message),128)
+    }
+    @Synchronized fun revise(old:String,next:String?,pin:Boolean=false){
+        check(old in inspection()){"This memory changed. Refresh the list."}
+        val meta=signals()
+        val entry=meta.optJSONObject(idOf(old))?:JSONObject()
+        if(next==old){
+            entry.put("pin",pin);meta.put(idOf(old),entry)
+            put("reinforcement",meta.toString());return
+        }
+        require(next==null||Evidence.accepts(next)){"Use one short personal statement such as “I like painting.”"}
+        val retained=inspection().filterNot{it==old}.toSet()
+        val editor=p.edit()
+        for(bucket in listOf("autobiography","memory_pending")){
+            val rows=rows(bucket,256).filter{when(it.optString("kind")){
+                "Usuario"->it.optString("text") in retained
+                "Resumen de descanso"->false
+                else->true
+            }}
+            editor.putString(bucket,JSONArray(rows).toString())
+        }
+        meta.remove(idOf(old))
+        check(editor.putString("reinforcement",meta.toString()).putString("sleep_focus",JSONArray(focus().filter{it in retained}).toString())
+            .putString("last_sleep","").putString("chat_notes","[]").putString("active_chat","[]").putInt("chat_tokens",0).commit())
+        if(next!=null){
+            observeUser(next)
+            val updated=signals()
+            updated.getJSONObject(idOf(next)).put("source","Edited").put("pin",pin)
+            put("reinforcement",updated.toString())
+        }
+    }
+    fun important(now:Long=System.currentTimeMillis()):List<String>{
+        val meta=signals()
+        return Recall.current(facts()).asReversed().sortedByDescending{f->
+            val info=meta.optJSONObject(idOf(f))?:JSONObject()
+            val age=((now-info.optLong("last",now))/86400000L).coerceAtLeast(0)
+            (if(info.optBoolean("pin"))10000.0 else 0.0)+
+                kotlin.math.ln(1.0+info.optInt("days"))+kotlin.math.ln(1.0+info.optInt("uses"))+
+                1.0/(1+age)+if(Recall.correction(f))1.5 else 0.0
         }
     }
     @Synchronized fun consolidateMemory(summary:String="",now:Long=System.currentTimeMillis(),chosen:List<String> = emptyList()){
         val previous=rows("autobiography",256)
         val candidates=rows("memory_pending",128)+rows("diary",64).filter{it.optString("kind")=="Habilidad desbloqueada"||it.optString("kind")=="Actividad compartida"}
         val reviewed=if(summary.isBlank())emptyList()else listOf(JSONObject().put("time",now).put("kind","Resumen de descanso").put("text",summary.take(850)))
-        val merged=(previous+reviewed+candidates).asReversed().distinctBy{it.optString("kind")+":"+it.optString("text")}.take(256).asReversed()
+        val priority=important(now).take(200).toSet()
+        val valid=Recall.current(facts()).toSet()
+        val pool=(previous+reviewed+candidates).asReversed().distinctBy{it.optString("kind")+":"+it.optString("text")}
+            .filter{it.optString("kind")!="Usuario"||it.optString("text") in valid}
+        val keep=pool.sortedByDescending{it.optString("text") in priority}.take(256).toSet()
+        val merged=pool.filter{it in keep}.asReversed()
         val a=JSONArray();merged.forEach{a.put(it)}
         // Atomic transition: if the commit fails, the pending queue remains intact.
         check(p.edit().putString("autobiography",a.toString()).putString("memory_pending","[]")
             .putString("last_sleep",summary).putBoolean("sleep_generated",chosen.isNotEmpty())
             .putString("sleep_focus",JSONArray((chosen+focus()).distinct().take(12)).toString()).putString("active_chat","[]").putString("chat_notes","[]")
-            .putInt("chat_tokens",0).putBoolean("chat_estimated",false).putLong("rested_at",now).putInt("wake_turns",0).commit()){"No se pudo confirmar la consolidación"}
+            .putInt("chat_tokens",0).putBoolean("chat_estimated",false).putInt("rest_count",number("rest_count")+1).putLong("rested_at",now).putInt("wake_turns",0).commit()){"No se pudo confirmar la consolidación"}
     }
     fun facts()=(rows("autobiography",256)+rows("memory_pending",128))
         .filter{it.optString("kind")=="Usuario"}.map{it.optString("text")}.filter{Evidence.accepts(it)}
@@ -119,12 +167,22 @@ internal class BrainStore(context:Context,scope:String=StorageContract.COGNITION
         val list=array("sleep_focus")
         return (0 until list.length()).map{list.optString(it)}.filter{it.isNotBlank()}
     }
-    fun recall(message:String):String{
+    @Synchronized fun recall(message:String,track:Boolean=false):String{
         val facts=facts()
-        val selected=focus()
+        val selected=(important().take(5)+focus()).distinct()
         val matches=Recall.rank(message,facts,selected)
-        val use=if(matches.isEmpty()&&Guide.norm(message) in listOf("que sabes de mi","que recuerdas de mi","que recordas de mi"))Recall.current(facts).asReversed().filter{it in selected}.take(3) else matches
-        return Evidence.fit(use.map{"«"+it+"»"},530)
+        val use=if(Guide.norm(message) in listOf("what do you remember about me","what do you know about me","que sabes de mi","que recuerdas de mi","que recordas de mi"))important().take(3) else matches
+        val result=Evidence.fit(use.map{"«"+it+"»"},530)
+        if(track&&result.isNotBlank()){
+            val meta=signals()
+            for(f in use)if("«$f»" in result){
+                val entry=meta.optJSONObject(idOf(f))?:JSONObject()
+                entry.put("uses",entry.optInt("uses")+1).put("recalled",System.currentTimeMillis())
+                meta.put(idOf(f),entry)
+            }
+            put("reinforcement",meta.toString())
+        }
+        return result
     }
     fun extract():String{
         val pending=rows("memory_pending",128).map{it.optString("text")}

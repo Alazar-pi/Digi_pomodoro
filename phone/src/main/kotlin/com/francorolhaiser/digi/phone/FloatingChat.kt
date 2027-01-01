@@ -41,7 +41,7 @@ internal class FloatingChat(private val c:Context,private val wm:WindowManager){
             c.startActivity(Intent(c,PhoneActivity::class.java).putExtra("panel",target)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             draft="";close()
-        }catch(e:Exception){setResponse("Abre Digi desde la notificación.")}
+        }catch(e:Exception){setResponse("Open Digi from its notification")}
     }
     private fun refresh(){
         val memory=LocalBrain.store(c)
@@ -51,20 +51,23 @@ internal class FloatingChat(private val c:Context,private val wm:WindowManager){
         val title=DigiMemory.identity(c).name+"  ·  "+state.title
         if(heading?.text!=title)heading?.text=title
         val row=memory.rows("chat",1).lastOrNull()
-        val updated=listOf(invite,row?.toString(),busy,pending,state).joinToString()
+        if(!busy)LocalBrain.readyAt=0
+        val answering=pending||LocalBrain.pendingQuestion.isNotBlank()
+        val elapsed=if(answering)(SystemClock.elapsedRealtime()-LocalBrain.since)/1000 else 0L
+        val updated=listOf(elapsed,LocalBrain.partial,invite,row?.toString(),busy,pending,state).joinToString()
         inviteRow?.visibility=if(invite.isBlank()||busy)View.GONE else View.VISIBLE
-        send?.text=if(pending)"Cancelar" else "Enviar"
-        send?.isEnabled=pending||!busy
-        send?.alpha=if(busy&&!pending).5f else 1f
+        send?.text=if(answering)"Cancel" else "Send"
+        send?.isEnabled=answering||!busy
+        send?.alpha=if(busy&&!answering).5f else 1f
         if(snapshot==updated)return
         snapshot=updated
         setResponse(when{
-            pending||state==Signal.TALK->"Pensando…"
+            answering||state==Signal.TALK->LocalBrain.partial.ifBlank{"Thinking… $elapsed s"}
             invite.isNotBlank()->invite
-            state==Signal.SETUP&&row==null->"Abre Mente para instalar mi modelo local."
+            state==Signal.SETUP&&row==null->"Open System to install Gemma."
             busy->LocalBrain.status
-            row?.optString("role")=="Tú"->"Tu mensaje está en el historial."
-            else->row?.optString("text")?:"¡Hola! ¿De qué quieres hablar?"
+            row?.optString("role")=="Tú"->"Your message is in History."
+            else->row?.optString("text")?:"Hi! How is your day going?"
         })
     }
     fun show(x:Int,y:Int,pet:Int){
@@ -76,8 +79,8 @@ internal class FloatingChat(private val c:Context,private val wm:WindowManager){
         val name=label("",13f).apply{setTypeface(null,android.graphics.Typeface.BOLD);maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END}
         heading=name
         header.addView(name,LinearLayout.LayoutParams(0,-2,1f))
-        header.addView(button(if(LocalBrain.hasModel(c))"Historial" else "Mente"){expand()},LinearLayout.LayoutParams(dp(72),-2))
-        header.addView(button("×"){close()}.apply{contentDescription="Cerrar viñeta";textSize=19f},LinearLayout.LayoutParams(dp(48),-2).apply{leftMargin=dp(5)})
+        header.addView(button(if(LocalBrain.hasModel(c))"History" else "Mind"){expand()},LinearLayout.LayoutParams(dp(72),-2))
+        header.addView(button("×"){close()}.apply{contentDescription="Close chat";textSize=19f},LinearLayout.LayoutParams(dp(48),-2).apply{leftMargin=dp(5)})
         root.addView(header)
         val text=label("",16f).apply{setPadding(dp(4),dp(6),dp(5),dp(6));accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE}
         val area=ScrollView(c).apply{addView(text);isVerticalScrollBarEnabled=true;isScrollbarFadingEnabled=false}
@@ -85,13 +88,13 @@ internal class FloatingChat(private val c:Context,private val wm:WindowManager){
         response=text;scroll=area
         val options=LinearLayout(c)
         fun resolve(yes:Boolean){
-            if(LocalBrain.resolveInvitation(c,yes))refresh() else setResponse("Revisa el modelo o espera a que termine la tarea.")
+            if(LocalBrain.resolveInvitation(c,yes))refresh() else setResponse("Check the model or wait for the current task.")
         }
-        options.addView(button("Aceptar"){resolve(true)},LinearLayout.LayoutParams(0,-2,1f))
-        options.addView(button("Posponer"){resolve(false)},LinearLayout.LayoutParams(0,-2,1f).apply{leftMargin=dp(6)})
+        options.addView(button("Accept"){resolve(true)},LinearLayout.LayoutParams(0,-2,1f))
+        options.addView(button("Later"){resolve(false)},LinearLayout.LayoutParams(0,-2,1f).apply{leftMargin=dp(6)})
         inviteRow=options;root.addView(options)
         val edit=EditText(c).apply{
-            hint="Escribe aquí";setHintTextColor(0xffa9b4c2.toInt());setTextColor(0xfff4f4f0.toInt());textSize=15f
+            hint="Write here";setHintTextColor(0xffa9b4c2.toInt());setTextColor(0xfff4f4f0.toInt());textSize=15f
             setSingleLine(false);maxLines=2;filters=arrayOf(android.text.InputFilter.LengthFilter(500));setText(draft);setSelection(length());background=shape(0xff0c0f13.toInt(),9);setPadding(dp(8),dp(6),dp(8),dp(6))
             addTextChangedListener(object:android.text.TextWatcher{
                 override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
@@ -102,7 +105,7 @@ internal class FloatingChat(private val c:Context,private val wm:WindowManager){
         input=edit
         val controls=LinearLayout(c).apply{gravity=Gravity.CENTER_VERTICAL}
         controls.addView(edit,LinearLayout.LayoutParams(0,-2,1f))
-        val submit=button("Enviar"){submit()}.apply{isEnabled=!pending;background=shape(0xff79e2b3.toInt(),14);setTextColor(0xff081611.toInt())}
+        val submit=button("Send"){submit()}.apply{isEnabled=!pending;background=shape(0xff79e2b3.toInt(),14);setTextColor(0xff081611.toInt())}
         send=submit;controls.addView(submit,LinearLayout.LayoutParams(dp(72),-2).apply{leftMargin=dp(6)});root.addView(controls,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5)})
         snapshot="";refresh()
         val above=y+pet/2>bounds.centerY()
@@ -173,16 +176,16 @@ internal class FloatingChat(private val c:Context,private val wm:WindowManager){
         step.run()
     }
     private fun submit(){
-        if(pending){LocalBrain.cancel();return}
+        if(pending||LocalBrain.pendingQuestion.isNotBlank()){LocalBrain.cancel();return}
         val message=input?.text?.toString()?.trim().orEmpty();if(message.isBlank()||pending)return
         if(!LocalBrain.chat(c,message){reply->h.post{
             pending=false;last=SystemClock.elapsedRealtime();send?.isEnabled=true
-            if(reply.startsWith("No se pudo")&&draft.isBlank()){draft=message;input?.setText(message)}
+            if(reply.startsWith("Could not")&&draft.isBlank()){draft=message;input?.setText(message)}
             if(open){refresh();setResponse(reply,true)}
         }}){
-            setResponse(if(LocalBrain.hasModel(c))"Estoy ocupado. Intenta nuevamente." else "Necesito que instales mi modelo desde Mente.");return
+            setResponse(if(LocalBrain.hasModel(c))"Busy. Try again in a moment." else "Please install Gemma in System.");return
         }
-        pending=true;send?.text="Cancelar";send?.isEnabled=true;input?.setText("");setResponse("Pensando…")
+        pending=true;send?.text="Cancel";send?.isEnabled=true;input?.setText("");setResponse("Thinking…")
         panel?.requestFocus()
         input?.let{c.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(it.windowToken,0)}
     }

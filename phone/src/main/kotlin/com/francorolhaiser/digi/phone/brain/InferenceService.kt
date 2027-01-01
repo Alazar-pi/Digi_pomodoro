@@ -30,7 +30,7 @@ class InferenceService:Service(){
         val deadline=Runnable{endWorker()}
         main.postDelayed(deadline,payload.getLong("limit")+5000)
         jobs.execute{
-            val result=try{execute(JSONObject(payload.getString("request")!!))}
+            val result=try{execute(JSONObject(payload.getString("request")!!)){part->target.send(ParcelMessage.obtain().apply{what=3;data=Bundle().apply{putString("partial",part)}})}}
             catch(t:Throwable){JSONObject().put("error",if(Regex("context|too long|sequence length",RegexOption.IGNORE_CASE).containsMatchIn(t.message.orEmpty()))"context" else t.javaClass.simpleName)}
             main.removeCallbacks(deadline)
             runCatching{target.send(ParcelMessage.obtain().apply{data=Bundle().apply{putString("result",result.toString())}})}
@@ -43,7 +43,7 @@ class InferenceService:Service(){
         jobs.shutdown()
         super.onDestroy()
     }
-    private fun execute(q:JSONObject):JSONObject{
+    private fun execute(q:JSONObject,progress:(String)->Unit):JSONObject{
         val out=JSONObject()
         val start=SystemClock.elapsedRealtime()
         val cpu=android.os.Process.getElapsedCpuTime()
@@ -80,12 +80,33 @@ class InferenceService:Service(){
                 thinkingConfig=ThinkingConfig(enableThinking=think>0,thinkingTokenBudget=think),
                 maxOutputToken=think+q.optInt("cap",112))
             requireNotNull(engine).createConversation(cfg).use{session->
-                val answer=session.sendMessage(q.getString("prompt"))
-                val raw=answer.contents.contents.filterIsInstance<Content.Text>().joinToString(""){it.text}
+                val streaming=q.optBoolean("stream")&&think==0&&tools.isEmpty()
+                fun text(m:TurnMessage)=m.contents.contents.filterIsInstance<Content.Text>().joinToString(""){it.text}
+                val answer=if(streaming)null else session.sendMessage(q.getString("prompt"))
+                val raw=if(answer!=null)text(answer) else{
+                    val ready=java.util.concurrent.CountDownLatch(1)
+                    val buffer=StringBuilder()
+                    var error:Throwable?=null
+                    var at=0L
+                    session.sendMessageAsync(q.getString("prompt"),object:MessageCallback{
+                        override fun onMessage(message:TurnMessage){
+                            buffer.append(text(message))
+                            if(SystemClock.uptimeMillis()-at>100){
+                                at=SystemClock.uptimeMillis()
+                                runCatching{progress(buffer.toString().take(1800))}
+                            }
+                        }
+                        override fun onDone(){ready.countDown()}
+                        override fun onError(throwable:Throwable){error=throwable;ready.countDown()}
+                    })
+                    ready.await()
+                    error?.let{throw it}
+                    buffer.toString()
+                }
                 val plain=raw.substringAfterLast("</think>").trim()
                 if(tools.isEmpty()&&plain.isEmpty())error("Sin texto")
                 out.put("text",plain).put("tokens",runCatching{session.javaClass.getMethod("getTokenCount").invoke(session) as Int}.getOrDefault(0))
-                if(tools.isNotEmpty()){
+                if(tools.isNotEmpty()&&answer!=null){
                     val call=answer.toolCalls.singleOrNull()
                     val gson=com.google.gson.Gson()
                     out.put("calls",gson.toJson(answer.toolCalls))
@@ -114,7 +135,7 @@ internal class EngineLink(private val ctx:Context):ServiceConnection{
     override fun onServiceDisconnected(name:ComponentName){remote=null;events.offer("lost")}
     override fun onBindingDied(name:ComponentName){onServiceDisconnected(name)}
     override fun onNullBinding(name:ComponentName){onServiceDisconnected(name)}
-    private val replies=Messenger(Handler(Looper.getMainLooper()){m->events.offer(m.data.getString("result")?:"lost");true})
+    private val replies=Messenger(Handler(Looper.getMainLooper()){m->if(m.what==3)events.offer("part:"+m.data.getString("partial").orEmpty()) else events.offer(m.data.getString("result")?:"lost");true})
     fun close(){
         if(bound){
             bound=false
@@ -131,6 +152,7 @@ internal class EngineLink(private val ctx:Context):ServiceConnection{
                 if(SystemClock.elapsedRealtime()-start>=limit)throw TimeoutException("Motor sin respuesta")
                 if(sentAt>0L&&SystemClock.elapsedRealtime()-sentAt>=150L)throw ProbeCancelled()
                 val event=events.poll(if(sentAt>0L)25L else 200L,TimeUnit.MILLISECONDS)?:continue
+                if(event.startsWith("part:")){LocalBrain.partial=event.drop(5);continue}
                 check(event!="lost"){"El motor se cerró"}
                 return event
             }

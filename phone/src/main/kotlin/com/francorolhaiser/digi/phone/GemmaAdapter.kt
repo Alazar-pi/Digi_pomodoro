@@ -14,7 +14,7 @@ internal object GemmaAdapter {
     const val bytes=2688952L
     private const val digest="407ae3a5138caceb5e72f65dec53ad4f6d449fa81f2970cb7a674399d87a3cd3"
     private val busy=AtomicBoolean()
-    @Volatile var status="Sin descargar"
+    @Volatile var status="Not downloaded"
         private set
     fun file(c:Context)=File(c.filesDir,name)
     fun ready(c:Context)=file(c).length()==bytes
@@ -22,18 +22,18 @@ internal object GemmaAdapter {
     fun download(c:Context,wifiOnly:Boolean){
         if(!busy.compareAndSet(false,true))return
         val ctx=c.applicationContext
-        status="Conectando…"
+        status="Connecting…"
         Thread{
             val tmp=File(ctx.filesDir,name+".part")
             try{
                 val net=ctx.getSystemService(ConnectivityManager::class.java)
                 fun checkNetwork(){
-                    if(wifiOnly)check(net.getNetworkCapabilities(net.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)==true){"Conecta el teléfono a Wi-Fi."}
+                    if(wifiOnly)check(net.getNetworkCapabilities(net.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)==true){"Connect to Wi-Fi."}
                 }
                 var url=URL("https://github.com/Alazar-pi/Digi_pomodoro/releases/download/v0.8.3/"+name)
                 for(i in 0..4){
                     checkNetwork()
-                    check(Release.trusted(url)){"Servidor no autorizado."}
+                    check(Release.trusted(url)){"Untrusted server."}
                     val conn=url.openConnection() as HttpsURLConnection
                     try{
                         conn.instanceFollowRedirects=false
@@ -51,21 +51,21 @@ internal object GemmaAdapter {
                                 while(true){
                                     val n=src.read(buf);if(n<0)break
                                     total+=n
-                                    check(total<=bytes){"Tamaño inesperado"}
+                                    check(total<=bytes){"Unexpected size"}
                                     checkNetwork()
                                     sha.update(buf,0,n);out.write(buf,0,n)
-                                    status="Descargando · "+(100*total/bytes)+" %"
+                                    status="Downloading · "+(100*total/bytes)+" %"
                                 }
                             }
                         }
                         check(total==bytes&&sha.digest().joinToString(""){"%02x".format(it)}==digest){"No pasó la verificación. Vuelve a descargar."}
-                        check(tmp.renameTo(file(ctx))){"No se pudo guardar"}
-                        status="Descargado y verificado"
+                        check(tmp.renameTo(file(ctx))){"Save failed"}
+                        status="Downloaded and verified"
                         return@Thread
                     }finally{conn.disconnect()}
                 }
-                status="Demasiadas redirecciones"
-            }catch(e:Exception){status=if(e is IllegalStateException)e.message?:"Error" else "No se pudo descargar. Comprueba la conexión."}
+                status="Too many redirects"
+            }catch(e:Exception){status=if(e is IllegalStateException)e.message?:"Error" else "Download failed. Check your connection."}
             finally{tmp.delete();busy.set(false)}
         }.start()
     }

@@ -16,13 +16,13 @@ internal object RestCycle {
 
 /** Only explicit user requests create these entries. Replies are displayed as inert text. */
 internal object Commitments {
-    const val help="Escribe «Cuando diga farol, responde luz» o «La próxima vez que hablemos de radio, recuérdame revisar la antena». Para consultar la lista, escribe «mis compromisos». Para cancelar, «olvida la promesa de farol»."
+    const val help="When I say beacon, reply sky. Say 'my promises' to review or 'forget promise beacon' to cancel."
     data class Item(val key:String,val answer:String,val until:Long,val once:Boolean){
         fun label():String {
             val term=when {
-                until>0 -> (if(once)"Una vez, hasta " else "Hasta ")+DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(Date(until))
-                once -> "Una sola vez"
-                else -> "Hasta que lo canceles"
+                until>0 -> (if(once)"Once until " else "Until ")+DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(Date(until))
+                once -> "Once"
+                else -> "Until cancelled"
             }
             return "«$key» → $answer\n$term"
         }
@@ -32,6 +32,11 @@ internal object Commitments {
     private val direct=Regex("""(?i)^(?:por favor,? )?(cuando|cada vez que|si|la pr[oó]xima vez que) (?:te )?(?:diga|mencione|escriba|hablemos de|hable de) (?:que )?(.+?)( en los pr[oó]ximos d[ií]as)?[, ]+(?:quiero que )?(responde|respond[eé]s|respondas|di|dec[ií]|digas|recu[eé]rdame|recordame|proponme)\s*[: ]\s*(.+)$""")
     private val indirect=Regex("""(?i)\b(?:quiero que recuerdes|recuerda|record[aá]) (?:esta |la )?palabra\s*[,.:]?\s*si la menciono( en los pr[oó]ximos d[ií]as)?[,]?\s+(?:quiero que )?(?:respondas|responde|digas|di)\s+(.+?)\s*[.,]?\s+la palabra es\s*:?\s*(.+)$""")
     private fun parse(raw:String,now:Long):Item?{
+        Regex("""(?i)^(when|if|next time|every time) I (?:say|mention|write) (.+?)[, ]+(?:please )?(?:say|reply|respond|answer)(?: with)?[: ]+(.+)$""").matchEntire(raw.trim())?.let{
+            val trigger=key(it.groupValues[2])
+            val answer=clean(it.groupValues[3])
+            if(trigger.length in 1..80&&answer.length in 1..240)return Item(trigger,answer,0,it.groupValues[1].equals("next time",true))
+        }
         val m=direct.matchEntire(raw)
         val i=if(m==null)indirect.find(raw) else null
         val item=when {
@@ -57,20 +62,20 @@ internal object Commitments {
     }))
     @Synchronized fun remove(s:BrainStore,item:Item):String{
         val all=list(s)
-        if(item !in all)return "Ese compromiso ya no está activo."
-        return if(save(s,all-item))"Compromiso cancelado." else "No pude confirmar la cancelación."
+        if(item !in all)return "This promise is no longer active."
+        return if(save(s,all-item))"Promise cancelled." else "Could not cancel."
     }
     @Synchronized fun command(s:BrainStore,raw:String,now:Long=System.currentTimeMillis()):String?{
         val q=key(raw)
-        if(q in setOf("mis compromisos","mis promesas","que promesas tienes","que compromisos tienes"))
-            return list(s,now).joinToString("\n\n"){it.label()}.ifEmpty{"Sin compromisos activos.\n$help"}
-        val cancel=Regex("""^(?:olvida|cancela|borra) (?:la promesa|el compromiso) (?:de )?(.+)$""").matchEntire(q)
-        if(cancel!=null)return list(s,now).find{it.key==cancel.groupValues[1]}?.let{remove(s,it)} ?: "No encontré ese compromiso."
+        if(q in setOf("my promises","my commitments","list promises","mis compromisos","mis promesas","que promesas tienes","que compromisos tienes"))
+            return list(s,now).joinToString("\n\n"){it.label()}.ifEmpty{"No active promises.\n$help"}
+        val cancel=Regex("""^(?:forget|cancel|olvida|cancela|borra) (?:promise|la promesa|el compromiso) (?:de )?(.+)$""").matchEntire(q)
+        if(cancel!=null)return list(s,now).find{it.key==cancel.groupValues[1]}?.let{remove(s,it)} ?: "Promise not found."
         val item=parse(raw,now) ?: return if(q.startsWith("quiero que recuerdes esta palabra")||
             Regex("""^(cuando|si|la proxima vez que|cada vez que) (te )?(diga|mencione|escriba|hablemos de) .*\b(responde|respondas|recuerdame|di)\b""").containsMatchIn(q))"No lo guardé. $help" else null
         val others=list(s,now).filterNot{it.key==item.key}
-        if(others.size>=32)return "Ya hay 32 compromisos. Cancela uno antes de agregar otro."
-        return if(save(s,others+item))"Guardado.\n"+item.label() else "No pude confirmar el guardado."
+        if(others.size>=32)return "32 active promises. Cancel one first."
+        return if(save(s,others+item))"Saved.\n"+item.label() else "Could not save."
     }
     @Synchronized fun match(s:BrainStore,message:String,now:Long=System.currentTimeMillis()):String?{
         val all=list(s,now)
@@ -78,9 +83,9 @@ internal object Commitments {
         val item=all.sortedByDescending{it.key.length}.firstOrNull{
             val k=it.key
             val plural=if(k.last() in "aeiou")"s" else "es"
-            " $k " in q || " $k$plural " in q
+            " $k " in q || " ${k}s " in q || " $k$plural " in q
         } ?: return null
-        if(item.once&&!save(s,all-item))return "No pude confirmar el cierre del compromiso."
+        if(item.once&&!save(s,all-item))return "Could not close this promise."
         return item.answer
     }
 }

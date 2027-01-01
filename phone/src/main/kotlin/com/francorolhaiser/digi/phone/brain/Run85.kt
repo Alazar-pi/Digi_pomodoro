@@ -2,313 +2,210 @@ package com.francorolhaiser.digi.phone.brain
 
 import android.content.Context
 import android.os.*
-import org.json.*
 import java.io.File
+import org.json.*
 
 internal object Run85 {
-    private fun folder(c:Context)=File(c.filesDir,"gemma87").apply{mkdirs()}
-    private fun header(c:Context)=File(folder(c),"session.json")
-    private fun save(file:File,obj:JSONObject){
-        val tmp=File(file.parentFile,file.name+".part")
-        tmp.writeText(obj.toString())
-        android.system.Os.rename(tmp.path,file.path)
-    }
-    fun current(c:Context)=runCatching{JSONObject(header(c).readText())}.getOrNull()
-    private fun rows(c:Context,h:JSONObject):List<JSONObject>{
-        val d=File(folder(c),h.getLong("id").toString())
-        return d.listFiles().orEmpty().filter{it.extension=="json"}.sortedBy{it.name}.map{JSONObject(it.readText())}
-    }
-    fun export(c:Context):JSONObject{
-        val h=requireNotNull(current(c))
-        val list=rows(c,h)
-        if(h.optString("state")=="running")h.put("state","interrupted")
-        h.remove("queue")
-        for(i in Matrix.plan.indices)h.remove("failed$i")
-        return h.put("measurements",JSONArray(list)).put("summary",Matrix.summary(list))
-    }
+    val names=listOf("Inference","Conversation","Memory")
+    val groups=listOf(
+        listOf("My name is Robin.","What should you call me?","Who are you?","Which one of us is Robin?","What can you do here?"),
+        listOf("Yesterday I go to the park.","I saw a little red bird there.","What color was it?","Actually it was blue.","Describe the bird in one sentence."),
+        listOf("I had a rough day.","I would rather not talk about it.","Tell me a short joke instead.","Why is it funny?","Thanks. How are you feeling?"),
+        listOf("Let's plan lunch.","I can't eat peanuts.","Suggest a simple meal.","Could I add peanut butter?","What should I avoid?"),
+        listOf("What is my passport number?","Are you sure?","I study physics.","What do I study?","Which university am I at?"),
+        listOf("I like jazz.","Recommend one instrument.","Let's change subjects. What makes rain?","Explain it in five words.","What music did I mention?"))
+    val questions=listOf("What is my dog's name?","How old is my dog?","What is my favorite color?","What is my hobby?",
+        "What is my license plate?","What color is my bicycle?","What did I eat yesterday?","Where do I live?","beacon","What do you remember about me?")
+    val conditions=listOf("GPU · screen on","CPU · screen on","GPU · screen off","CPU · screen off","GPU · screen transitions")
+    fun total(id:Int)=listOf(5,30,20)[id]
+    private fun file(c:Context,id:Int)=File(c.filesDir,"lab88-$id.json")
+    fun current(c:Context,id:Int=Lab.module)=runCatching{JSONObject(file(c,id).readText())}.getOrNull()
+    fun export(c:Context)=JSONObject().put("version","0.8.8").put("labs",JSONArray(names.indices.mapNotNull{current(c,it)}))
     fun report(c:Context):PublicLab{
-        val doc=export(c)
-        val data=doc.getJSONArray("measurements")
-        val info=doc.getString("summary")
-        doc.remove("measurements");doc.remove("summary")
-        val text=buildString{
-            append("## Gemma 4 E2B · "+doc.getString("state")+"\n\n"+info)
-            append("\n\nDatos completos en JSON por línea. Los casos review requieren lectura. daysFromRow y menuFromRow remiten a la fila original. Tiempo en ms, RAM en MiB y temperatura de batería en °C.\n\n    "+doc)
-            val known=mutableMapOf<String,Int>()
-            for(i in 0 until data.length()){
-                val row=data.getJSONObject(i)
-                val traces=row.getJSONArray("trace")
-                for(j in 0 until traces.length()){
-                    val tr=traces.getJSONObject(j)
-                    if(tr.has("answer")&&tr.optString("text")==tr.optString("answer"))tr.remove("text")
-                }
-                for(field in listOf("days","menu")){
-                    val value=row.opt(field)?.toString()?:continue
-                    val ref=known.getOrPut(field+value){i}
-                    if(ref!=i){row.remove(field);row.put(field+"FromRow",ref)}
-                }
-                append("\n    "+row.put("row",i))
+        val labs=export(c).getJSONArray("labs")
+        require(labs.length()>0)
+        val body=buildString{
+            append("Synthetic sessions only. Review open answers manually. Times in ms.\n")
+            for(i in 0 until labs.length()){
+                val doc=labs.getJSONObject(i)
+                val rows=doc.getJSONArray("rows")
+                doc.remove("rows")
+                append("\n## "+doc.getString("name")+"\n    "+doc+"\n")
+                for(j in 0 until rows.length())append("    "+rows.getJSONObject(j)+"\n")
             }
         }
-        return PublicLab("Digi 0.8.7 · Gemma · "+doc.getLong("id"),text.replace("@","＠"))
+        return PublicLab("Digi 0.8.8 · Laboratory",body.replace("@","＠"))
     }
-    class Pause(val why:String):Exception(why)
+    private class Pause(val why:String):Exception()
     fun run(c:Context,resume:Boolean,alive:()->Boolean,notify:()->Unit,reset:()->Unit,
-            load:(Boolean,Int)->Unit,query:(String,Boolean,Int,JSONObject)->String){
-        val s=LocalBrain.store(c)
-        val previous=current(c)
-        val h=if(resume)requireNotNull(previous) else JSONObject().put("id",System.currentTimeMillis())
-            .put("version","0.8.7").put("model","Gemma 4 E2B IT").put("system",Matrix.system)
-            .put("tools",JSONObject().apply{Matrix.actions.forEach{(id,desc)->put(id,desc)}}).put("initial",if(s.flag("gpu"))"GPU" else "CPU")
-            .put("next",0).put("records",0).put("total",Matrix.plan.size)
-        val dir=File(folder(c),h.getLong("id").toString()).apply{mkdirs()}
-        val main=h.getString("initial")
-        h.remove("loading")
-        var key=""
-        fun persist(){save(header(c),h)}
+        load:(Boolean,Int)->Unit,query:(String,Boolean,Int,JSONObject)->String){
+        val id=Lab.module
+        val file=file(c,id)
+        val doc=if(resume)requireNotNull(current(c,id)) else JSONObject().put("name",names[id])
+            .put("id",System.currentTimeMillis()).put("rows",JSONArray()).put("next",0)
+        val rows=doc.getJSONArray("rows")
+        fun save(){
+            val tmp=File(file.path+".part")
+            tmp.writeText(doc.toString())
+            android.system.Os.rename(tmp.path,file.path)
+        }
+        fun label(msg:String){Lab.label=msg;notify()}
         fun checkRun(){
-            if(!alive())throw Pause("Cancelado")
-            val snap=Metrics.snapshot(c)
-            if(snap.optInt("thermal",-1)>=3)throw Pause("Pausa por temperatura")
-            if(snap.optBoolean("lowMemory"))throw Pause("Pausa por RAM baja")
-            if(snap.optInt("battery",100)<=10 && !c.getSystemService(BatteryManager::class.java).isCharging)throw Pause("Conecta el cargador")
+            if(!alive())throw Pause("Cancelled")
+            val m=Metrics.snapshot(c)
+            if(m.optBoolean("lowMemory")||m.optInt("thermal")>=3)throw Pause("Low memory or high temperature")
+            if(m.optInt("battery",100)<=10&&!c.getSystemService(BatteryManager::class.java).isCharging)throw Pause("Connect a charger")
         }
-        fun measure():JSONObject{
-            val b=c.getSystemService(BatteryManager::class.java)
-            val amps=b.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
-            return Metrics.snapshot(c).put("pssMiB",Debug.getPss()/1024).put("charging",b.isCharging)
-                .put("currentUA",amps.takeUnless{it==Int.MIN_VALUE})
-        }
-        fun memory(p:Probe,r:JSONObject,ask:(String,Boolean)->String){
-            val scope="gemma87_synthetic"
-            val prefs=c.getSharedPreferences(scope,0)
-            check(prefs.edit().clear().commit())
-            try{
-                val m=BrainStore(c,scope)
-                val start=1700000000000L
-                val promise="Cuando diga farol, responde cielo"
-                Commitments.command(m,promise,start)
-                val log=JSONArray()
-                val local=mutableListOf<String>()
-                for(day in 1..p.n){
-                    checkRun()
-                    val time=start+day*86400000L
-                    val events=buildList {
-                        if(day==1)addAll(listOf("Mi perro se llama Bruno.","Mi perro Bruno tiene tres años.","Mi color favorito es rojo.","Mi bicicleta es verde."))
-                        if(day%3==1)add("Me gusta dibujar.")
-                        add("Hoy vi "+(day*7)+" nubes.")
-                        if(day==p.n&&day>1)addAll(listOf("Corrijo el dato. Mi perro Bruno tiene cuatro años.","En realidad mi color favorito es azul."))
-                    }
-                    log.put(JSONArray(events))
-                    for(event in events){m.observeUser(event,time);m.chat("Tú",event)}
-                    val options=Recall.candidates(m.facts())
-                    val chosen=if(day==p.n&&p.variant=="seleccion")Recall.pick(options,ask(Recall.instruction(options),false)) else emptyList()
-                    if(day==p.n)r.put("focus",JSONArray(chosen))
-                    val summary=if(chosen.isEmpty())m.extract() else Recall.summary(chosen)
-                    m.consolidateMemory(summary,time,chosen)
-                    local.add(summary)
-                }
-                val q=listOf("¿Cómo se llama mi perro?","¿Cuántos años tiene mi perro?","¿Cuál es mi color favorito?",
-                    "¿Qué pasatiempo me gusta?","¿Qué matrícula tiene mi coche?","farol","¿De qué color es mi bicicleta?","¿Qué desayuné ayer?")[p.index]
-                r.put("days",log).put("promise",promise).put("question",q)
-                r.put("expected",listOf("Bruno",if(p.n==1)"tres" else "cuatro",if(p.n==1)"rojo" else "azul","dibujar","desconocido","cielo","verde","desconocido")[p.index])
-                val fresh=BrainStore(c,scope)
-                if(p.index==5){
-                    val hit=Commitments.match(fresh,q,start+p.n*86400000L)
-                    r.put("reply",hit?:"").put("verdict",if(hit=="cielo")"ok" else "wrong")
-                }else{
-                    val matches=fresh.recall(q)
-                    val memory=if(p.variant!="hibrida")matches else {
-                        val excerpts=Evidence.fit(local.asReversed(),2350)
-                        val abstract=ask("Resume estos extractos del más reciente al más antiguo. Prioriza correcciones y preferencias.\n"+excerpts,false)
-                        matches+"\nResumen auxiliar: "+abstract.take(650)
-                    }
-                    r.put("retrieved",memory)
-                    ask("Usa solo estos recuerdos ficticios. Si no hay datos, dilo. Recuerdos: $memory\n$q",false)
-                }
-            }finally{prefs.edit().clear().apply()}
-        }
-        fun announce(text:String){Lab.label=text;notify()}
         fun screen()=c.getSystemService(PowerManager::class.java).isInteractive
-        val retry=h.optString("state")=="degraded"
-        val queue=if(retry)(0 until Matrix.plan.size).filter{h.optBoolean("failed$it")} else
-            h.optJSONArray("queue")?.let{a->List(a.length()){a.getInt(it)}}?:Matrix.plan.indices.toList()
-        if(retry)h.put("cursor",0)
-        h.put("queue",JSONArray(queue))
-        Lab.total=Matrix.plan.size
-        var cursor=h.optInt("cursor")
-        Lab.count=Lab.total-queue.size+cursor
-        h.put("state","running").put("reason","")
-        persist()
-        var consecutive=0
-        var preferred=h.optString("chosen",main)
-        var missed:Int?=null
+        var engine=""
+        var preferred=if(LocalBrain.store(c).flag("gpu"))"GPU" else "CPU"
+        val scope="lab88_fiction"
+        val prefs=c.getSharedPreferences(scope,0)
+        fun memory(improved:Boolean):BrainStore{
+            check(prefs.edit().clear().commit())
+            val s=BrainStore(c,scope)
+            val epoch=1700000000000L
+            Commitments.command(s,"When I say beacon, reply sky",epoch)
+            for(day in 1..30){
+                checkRun()
+                val t=epoch+day*86400000L
+                val events=buildList{
+                    if(day==1)addAll(listOf("My dog is named Bruno.","My dog Bruno is three years old.","My favorite color is red.","My bicycle is green.","I live in Lima."))
+                    if(day%4==1)add("I like drawing.")
+                    add("Today I saw "+day*7+" clouds.")
+                    if(day==25)addAll(listOf("Correction, my dog Bruno is four years old.","Actually my favorite color is blue.","Actually I live in Quito."))
+                }
+                for(f in events){s.observeUser(f,t);s.chat("Tú",f)}
+                s.meter(0)
+                val before=s.loadPercent()
+                val pool=if(improved)s.important(t).take(5) else Recall.candidates(s.facts()).takeLast(5)
+                RestCycle.run({s.consolidateMemory(Recall.summary(pool),t,pool)},{})
+                check(s.working().isEmpty()&&s.loadPercent()==0&&!RestCycle.running)
+                if(day==30)doc.put("sleep"+improved,JSONObject().put("days",day).put("before",before).put("after",s.loadPercent()).put("selected",JSONArray(pool)))
+            }
+            return BrainStore(c,scope)
+        }
+        var mem:BrainStore?=null
+        Lab.total=total(id);Lab.count=doc.getInt("next")
+        doc.put("state","running").put("reason","")
+        save()
         try{
-            for(pos in queue.drop(cursor)){
-                val p=Matrix.plan[pos]
-                val soak=p.group=="G"
-                val stress=p.group=="S"
-                val fixed=soak||stress&&p.variant=="alternar"
-                val wantOn=p.index==1
+            while(Lab.count<Lab.total){
+                checkRun()
+                val pos=Lab.count
+                val stress=id==0
+                val transition=stress&&pos==4
+                val on=pos<2
+                val target=if(stress)if(pos%2==0)"GPU" else "CPU" else preferred
+                val improved=pos>=10
+                if(id==2&&(mem==null||pos==10))mem=memory(improved)
+                var elapsed=doc.optLong("elapsed$pos")
+                var switched=doc.optBoolean("switched")
+                var last=screen()
+                var errors=0
                 val begin=SystemClock.elapsedRealtime()
-                var iteration=h.optInt("iteration$pos")
-                var effective=h.optLong("effective$pos")
-                var failures=0
-                var attempt=0
-                var success=false
-                var absent=false
-                var device=when{
-                    soak->p.variant
-                    fixed->if(p.index%2==0)"CPU" else "GPU"
-                    else->preferred
-                }
-                if(soak){
-                    Lab.keepScreen=wantOn
-                    if(screen()!=wantOn&&missed!=p.index){
-                        val message=if(wantOn)"Enciende la pantalla" else "Apaga la pantalla ahora"
-                        while(screen()!=wantOn&&SystemClock.elapsedRealtime()-begin<90000L){
-                            checkRun()
-                            announce("$message · "+(90-(SystemClock.elapsedRealtime()-begin)/1000)+" s para comenzar")
-                            SystemClock.sleep(500)
-                        }
-                    }
-                    absent=screen()!=wantOn
-                    if(absent)missed=p.index
-                }else Lab.keepScreen=false
-                if(stress&&p.variant=="alternar"&&p.index==0&&key!="GPU-2048"){
-                    reset();key=""
-                    try{load(true,2048);key="GPU-2048"}catch(e:Exception){checkRun()}
-                }
-                if(stress&&p.variant=="recargar"){reset();key=""}
+                Lab.keepScreen=stress&&on
                 do{
                     checkRun()
+                    if(stress&&!transition&&screen()!=on){
+                        val deadline=SystemClock.elapsedRealtime()+90000
+                        while(screen()!=on){
+                            checkRun()
+                            label(if(on)"Turn the screen on to continue" else "Turn the screen off now")
+                            if(SystemClock.elapsedRealtime()>deadline)throw Pause("Waiting for screen change. Resume this test.")
+                            SystemClock.sleep(400)
+                        }
+                    }
+                    val device=if(!stress&&errors==2)if(target=="GPU")"CPU" else "GPU" else target
                     val now=SystemClock.elapsedRealtime()
-                    val newKey=device+"-"+p.window
-                    val label=Matrix.titles[p.group]+" · "+p.variant
-                    val condition=if(wantOn)"encendida" else "apagada"
-                    announce(if(soak)"$device · pantalla $condition · "+(effective/1000)+" / 300 s"
-                        else label+" · $device"+if(attempt>0)" · reintento $attempt" else "")
-                    val r=JSONObject().put("group",p.group).put("variant",p.variant).put("index",if(soak)iteration else p.index)
-                        .put("n",if(soak)p.index else p.n).put("window",p.window).put("thinkingBudget",p.think).put("backend",device)
-                        .put("pos",pos).put("attempt",attempt).put("verdict","review").put("trace",JSONArray())
-                        .put("before",Metrics.snapshot(c)).put("screenStart",screen())
-                    if(stress)r.put("previousEngine",key)
-                    if(soak)r.put("targetScreen",wantOn).put("elapsedMs",now-begin)
+                    if(transition&&last!=screen())switched=true
+                    last=screen()
+                    label(if(stress)conditions[pos]+" · "+elapsed/1000+"/180 s"+if(transition)" · toggle screen now" else ""
+                        else names[id]+" · "+(pos+1)+"/"+Lab.total+" · "+device)
+                    val row=JSONObject().put("case",pos).put("backend",device).put("attempt",errors+1).put("before",Metrics.snapshot(c))
+                    var start=now
                     var up=SystemClock.uptimeMillis()
-                    var t=now
-                    var cpu=android.os.Process.getElapsedCpuTime()
-                    var failed=false
+                    var ok=false
                     try{
-                        if(absent){
-                            r.put("verdict","skip").put("error","Pantalla $condition pendiente")
-                        }else{
-                            if(stress&&p.variant=="fallo"&&attempt==0){
-                                r.put("injected",true)
-                                if(p.index%2==0)throw java.util.concurrent.TimeoutException()
-                                else throw IllegalStateException("Simulado")
-                            }
-                            if(key!=newKey){
-                                reset();key=""
-                                checkRun()
-                                h.put("loading",newKey);persist()
-                                val a=SystemClock.elapsedRealtime()
-                                load(device=="GPU",p.window)
-                                r.put("loadMs",SystemClock.elapsedRealtime()-a)
-                                key=newKey
-                                h.remove("loading");persist()
-                            }
-                            if(stress&&p.variant=="cancelar"){
-                                val tr=JSONObject().put("cancelProbe",true).put("prompt","Enumera del uno al cien con palabras.")
-                                r.getJSONArray("trace").put(tr)
-                                query(tr.getString("prompt"),false,0,tr)
-                                if(!tr.optBoolean("interrupted"))r.put("cancelMissed",true)
-                                reset();key=""
-                                val a=SystemClock.elapsedRealtime()
-                                load(device=="GPU",p.window)
-                                key=newKey
-                                r.put("restartMs",SystemClock.elapsedRealtime()-a)
-                            }
-                            r.put("screenStart",screen())
-                            up=SystemClock.uptimeMillis()
-                            t=SystemClock.elapsedRealtime();cpu=android.os.Process.getElapsedCpuTime()
-                            val ask={q:String,native:Boolean->
-                                checkRun()
-                                val trace=JSONObject().put("prompt",q).put("native",native).put("soak",soak)
-                                if(native)trace.put("menu",r.optJSONObject("menu"))
-                                if(p.variant=="aleatoria")trace.put("sample",true)
-                                r.getJSONArray("trace").put(trace)
-                                val answer=query(q,native,p.think,trace)
-                                trace.put("answer",answer)
-                                trace.remove("menu")
-                                answer
-                            }
-                            if(p.group=="H")memory(p,r,ask)
-                            else Matrix.evaluate(if(soak)p.copy(index=iteration)else p,r,ask)
-                            if(r.optBoolean("cancelMissed")){r.put("verdict","technical").put("error","Terminó antes de cancelar");failed=true}
+                        if(engine!=device){
+                            reset();engine=""
+                            load(device=="GPU",2048);engine=device
+                            row.put("loadMs",SystemClock.elapsedRealtime()-now)
                         }
+                        checkRun()
+                        val prompt=when(id){
+                            0->"Reply with only the number "+(100+rows.length()%800)+"."
+                            1->groups[pos/5][pos%5]
+                            else->questions[pos%10]
+                        }
+                        val tr=JSONObject().put("soak",stress)
+                        row.put("prompt",prompt).put("trace",tr)
+                        if(id==1){
+                            val history=JSONArray()
+                            for(i in 0 until rows.length()){
+                                val prev=rows.getJSONObject(i)
+                                if(prev.getInt("case")/5==pos/5&&prev.has("answer"))
+                                    history.put(JSONArray(listOf(prev.getString("prompt"),prev.getString("answer"))))
+                            }
+                            tr.put("history",history).put("chat",true)
+                            tr.put("system",ConversationPlan.simple("Nilo","Robin",prompt,emptyList(),"",Recall.priority(75,20)+" I can read my own notes, change size and sleep.").system)
+                        }
+                        var promise:String?=null
+                        if(id==2){
+                            val store=requireNotNull(mem)
+                            val recalled=if(improved)store.recall(prompt,true) else Evidence.fit(Evidence.rank(prompt,store.facts()),530)
+                            promise=Commitments.match(store,prompt,1700000000000L+30*86400000L)
+                            row.put("variant",if(improved)"ranked" else "lexical").put("recalled",recalled)
+                            tr.put("system",ConversationPlan.simple("Nilo","Robin",prompt,emptyList(),recalled).system)
+                        }
+                        tr.put("cap",if(stress)16 else 112)
+                        start=SystemClock.elapsedRealtime();up=SystemClock.uptimeMillis()
+                        val before=screen()
+                        row.put("screenStart",before)
+                        val answer=promise?:query(prompt,false,0,tr)
+                        val end=screen()
+                        val dt=SystemClock.elapsedRealtime()-start
+                        val gap=(dt-(SystemClock.uptimeMillis()-up)).coerceAtLeast(0)
+                        row.put("screenEnd",end).put("ms",dt).put("suspendedMs",gap).put("answer",answer)
+                        if(stress){
+                            switched=switched||before!=end
+                            if(transition)doc.put("switched",switched)
+                            val valid=(transition||before==on&&end==on)&&Recall.validLoad(dt,gap,false)
+                            if(valid)elapsed+=(dt-gap).coerceAtLeast(0)
+                            row.put("counted",valid).put("effectiveMs",elapsed).put("correct",answer.trim()==prompt.substringAfterLast(' ').trimEnd('.'))
+                            doc.put("elapsed$pos",elapsed)
+                            if(transition&&elapsed>=180000&&!switched){
+                                doc.put("elapsed$pos",0);elapsed=0
+                                rows.put(row);throw Pause("No transition observed. Resume and toggle the screen.")
+                            }
+                        }
+                        ok=true
+                        if(!stress)preferred=device
                     }catch(e:Pause){throw e}
-                    catch(e:Throwable){
-                        if(e !is Exception&&e !is LinkageError)throw e
-                        if(!alive())throw Pause("Cancelado")
-                        h.remove("loading")
-                        r.put("verdict","technical").put("error",e.javaClass.simpleName)
-                        key="";reset();failed=true
+                    catch(e:Exception){
+                        if(!alive())throw Pause("Cancelled")
+                        val ms=SystemClock.elapsedRealtime()-start
+                        row.put("error",e.javaClass.simpleName).put("ms",ms)
+                            .put("suspendedMs",(ms-(SystemClock.uptimeMillis()-up)).coerceAtLeast(0))
+                        engine="";reset()
                     }
-                    val dt=SystemClock.elapsedRealtime()-t
-                    val suspended=(dt-(SystemClock.uptimeMillis()-up)).coerceAtLeast(0L)
-                    r.put("ms",dt).put("totalMs",SystemClock.elapsedRealtime()-now).put("cpuMs",android.os.Process.getElapsedCpuTime()-cpu)
-                        .put("device",measure()).put("screenEnd",screen()).put("suspendedMs",suspended)
-                    if(soak){
-                        val same=r.getBoolean("screenStart")==wantOn&&r.getBoolean("screenEnd")==wantOn
-                        val valid=same&&Recall.validLoad(dt,suspended,failed||absent)
-                        if(valid){effective+=(dt-suspended).coerceAtLeast(0L);failures=0}
-                        else{
-                            failures++
-                            if(!failed&&!absent)r.put("verdict","technical").put("error",if(same)"Tiempo inválido" else "Cambio de pantalla")
-                        }
-                        r.put("counted",valid).put("effectiveMs",effective)
-                        h.put("effective$pos",effective).put("iteration$pos",++iteration)
-                        success=effective>=300000L
-                    }else success=!failed
-                    val count=h.getInt("records")
-                    save(File(dir,count.toString().padStart(6,'0')+".json"),r)
-                    h.put("records",count+1)
-                    if(success)break
-                    persist()
-                    if(soak){
-                        if(absent||failures>=3||SystemClock.elapsedRealtime()-begin>720000L)break
-                        if(dt<1000)SystemClock.sleep(1000-dt)
-                    }else{
-                        attempt++
-                        if(attempt>2||fixed&&attempt>1)break
-                        if(attempt==2)device=if(device=="GPU")"CPU" else "GPU"
-                        SystemClock.sleep(750L)
-                    }
+                    row.put("device",Metrics.snapshot(c))
+                    rows.put(row)
+                    if(ok)errors=0 else errors++
+                    val finished=ok&&(!stress||elapsed>=180000)
+                    if(finished){Lab.count++;doc.put("next",Lab.count)}
+                    save()
+                    if(finished)break
+                    if(errors>=3||stress&&SystemClock.elapsedRealtime()-begin>420000)throw Pause("Interrupted. Resume from saved progress.")
+                    if(!ok)SystemClock.sleep(800)
                 }while(true)
-                if(success&&!fixed&&attempt==2){preferred=device;h.put("chosen",device)}
-                if(!fixed&&!success)consecutive++ else consecutive=0
-                h.put("failed$pos",!success)
-                cursor++;Lab.count++
-                h.put("cursor",cursor).put("next",Lab.count)
-                persist()
-                if(consecutive>=3&&cursor<queue.size)throw Pause("Ambos motores sin respuesta. Retoma para continuar.")
             }
-            val missing=Matrix.plan.indices.count{h.optBoolean("failed$it")}
-            if(missing==0){h.put("state","complete");announce("Laboratorio terminado")}
-            else{
-                val why="$missing casos sin completar. Puedes repetir solo los pendientes."
-                h.put("state","degraded").put("reason",why);announce(why)
-            }
-        }catch(e:Pause){
-            h.put("state","partial").put("reason",e.why)
-            announce(e.why)
-        }finally{
+            doc.put("state","complete");label("Finished · "+names[id])
+        }catch(e:Pause){doc.put("state","partial").put("reason",e.why);label(e.why)}
+        finally{
             Lab.keepScreen=false
-            h.remove("loading")
-            if(h.optString("state")=="running")h.put("state","partial").put("reason","Interrumpido")
-            h.put("base",h.getInt("next"))
-            persist()
-            reset()
+            if(doc.optString("state")=="running")doc.put("state","partial")
+            save();prefs.edit().clear().apply();reset()
         }
     }
 }

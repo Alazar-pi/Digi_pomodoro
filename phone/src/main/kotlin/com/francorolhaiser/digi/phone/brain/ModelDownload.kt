@@ -22,9 +22,9 @@ internal open class Transfer(val label:String,val key:String,val url:String,val 
     private fun prefs(c:Context)=c.getSharedPreferences(key,Context.MODE_PRIVATE)
     private fun manager(c:Context)=c.getSystemService(DownloadManager::class.java)
     private fun directory(c:Context)=c.getExternalFilesDir(StorageContract.MODEL_DIRECTORY)
-    private fun part(c:Context)=File(requireNotNull(directory(c)){"Almacenamiento no disponible"},PART)
+    private fun part(c:Context)=File(requireNotNull(directory(c)){"Storage unavailable"},PART)
     fun externalModel(c:Context):File?=directory(c)?.let{File(it,FINAL)}
-    fun activate(c:Context){check(prefs(c).edit().putBoolean("external_selected",true).putString("download_message","Modelo verificado").commit())}
+    fun activate(c:Context){check(prefs(c).edit().putBoolean("external_selected",true).putString("download_message","Verified").commit())}
     fun selected(c:Context)=prefs(c).getBoolean("external_selected",false)
     fun selectInternal(c:Context){check(prefs(c).edit().putBoolean("external_selected",false).commit())}
     fun id(c:Context)=prefs(c).getLong("download_id",-1L)
@@ -37,7 +37,7 @@ internal open class Transfer(val label:String,val key:String,val url:String,val 
         }
         manager(c).remove(job)
         runCatching{part(c).delete()}
-        prefs(c).edit().remove("download_id").putString("download_message","Descarga cancelada por el usuario").commit()
+        prefs(c).edit().remove("download_id").putString("download_message","Cancelled by Android").commit()
         return true
     }
     data class Snapshot(val id:Long,val state:Int,val bytes:Long,val reason:Int)
@@ -53,12 +53,12 @@ internal open class Transfer(val label:String,val key:String,val url:String,val 
     fun describe(s:Snapshot):String{
         val progress="${s.bytes.coerceAtLeast(0)/1_000_000} / ${size/1_000_000} MB"
         return when(s.state){
-            DownloadManager.STATUS_PENDING->"Descarga en cola · $progress"
-            DownloadManager.STATUS_RUNNING->"Descarga en segundo plano · $progress"
-            DownloadManager.STATUS_PAUSED->"Android espera conexión o reintento · $progress (motivo ${s.reason})"
-            DownloadManager.STATUS_SUCCESSFUL->"Descarga terminada; verificando integridad"
-            DownloadManager.STATUS_FAILED->"Descarga fallida (motivo ${s.reason}); toca Descargar para reintentar"
-            else->"Android retiró la descarga; toca Descargar para reintentar"
+            DownloadManager.STATUS_PENDING->"Queued · $progress"
+            DownloadManager.STATUS_RUNNING->"Downloading · $progress"
+            DownloadManager.STATUS_PAUSED->"Waiting for a connection"
+            DownloadManager.STATUS_SUCCESSFUL->"Downloaded · checking"
+            DownloadManager.STATUS_FAILED->"Download failed"
+            else->"Removed by Android"
         }
     }
     @Synchronized fun fail(c:Context,s:Snapshot,why:String){
@@ -70,7 +70,7 @@ internal open class Transfer(val label:String,val key:String,val url:String,val 
         require(s.state==DownloadManager.STATUS_SUCCESSFUL)
         val pending=part(c);val final=requireNotNull(externalModel(c))
         val candidate=if(pending.isFile)pending else final
-        check(candidate.isFile&&candidate.length()==size){"Modelo incompleto o tamaño incorrecto"}
+        check(candidate.isFile&&candidate.length()==size){"Invalid size"}
         val pm=c.getSystemService(PowerManager::class.java)
         val lock=pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Digi:VerifyModel")
         lock.acquire(10*60_000L)
@@ -89,7 +89,7 @@ internal open class Transfer(val label:String,val key:String,val url:String,val 
                 if(candidate==pending)android.system.Os.rename(pending.absolutePath,final.absolutePath)
                 // Same-directory rename; a local import or previous model is untouched until verified.
                 check(prefs(c).edit().remove("download_id").putBoolean("external_selected",true)
-                    .putString("download_message","$label descargado y verificado (SHA-256)").commit()){"No se pudo guardar el estado"}
+                    .putString("download_message","$label descargado y verificado (SHA-256)").commit()){"Could not save state"}
                 runCatching{manager(c).remove(s.id)}
                 return true
             }
@@ -102,4 +102,3 @@ internal object TrainWeights:Transfer("Qwen3 LoRA","digi_qwen_train_v1",
     "f47f71177f32bcd101b7573ec9171e6a57f4f4d31148d38e382306f42996874b","qwen-train.part","model.safetensors"){
     fun ready(c:Context)=selected(c)&&externalModel(c)?.length()==size
 }
-

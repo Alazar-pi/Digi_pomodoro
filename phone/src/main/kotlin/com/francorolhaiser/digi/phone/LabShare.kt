@@ -33,7 +33,7 @@ internal object LabShare {
     private fun message(a:Activity,text:String)=Toast.makeText(a,text,Toast.LENGTH_LONG).show()
     private fun browser(a:Activity,url:String){
         runCatching{a.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}
-            .onFailure{message(a,"No se pudo abrir GitHub. Guarda una copia local.")}
+            .onFailure{message(a,"Could not open GitHub.")}
     }
     private fun keys()=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
     private fun save(c:Context,token:String){
@@ -62,31 +62,31 @@ internal object LabShare {
             importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         }
         val has=prefs(a).contains("data")
-        val dialog=AlertDialog.Builder(a).setTitle(if(has)"Envío directo configurado" else "Envío directo opcional")
-            .setMessage("Para publicar desde la app crea un token de acceso detallado solo para $repo con Issues en lectura y escritura. No concedas acceso al código. Pégalo aquí. Se guarda cifrado en este teléfono. También puedes exportar usando el navegador sin token.")
-            .setView(field).setPositiveButton("Guardar"){_,_->
+        val dialog=AlertDialog.Builder(a).setTitle(if(has)"GitHub connected" else "Connect to GitHub")
+            .setMessage("Use a fine-grained token for Alazar-pi/Digi_pomodoro with Issues read and write. Stored on device.")
+            .setView(field).setPositiveButton("Save"){_,_->
                 val value=field.text.toString().trim()
                 field.text.clear()
-                if(!value.matches(Regex("github_pat_[A-Za-z0-9_]{20,250}")))message(a,"Se requiere un token detallado de GitHub.")
-                else runCatching{save(a,value)}.fold({message(a,"Envío directo configurado.")},{message(a,"No se pudo guardar la autorización.")})
-            }.setNeutralButton("Crear token"){_,_->browser(a,"https://github.com/settings/personal-access-tokens/new")}
-        if(has)dialog.setNegativeButton("Desvincular"){_,_->
+                if(!value.matches(Regex("github_pat_[A-Za-z0-9_]{20,250}")))message(a,"Enter a fine-grained token.")
+                else runCatching{save(a,value)}.fold({message(a,"Connected")},{message(a,"Could not save permissions.")})
+            }.setNeutralButton("Create token"){_,_->browser(a,"https://github.com/settings/personal-access-tokens/new")}
+        if(has)dialog.setNegativeButton("Disconnect"){_,_->
             prefs(a).edit().clear().apply()
             runCatching{keys().deleteEntry(alias)}
-            message(a,"Se eliminó del teléfono. Puedes revocarlo en GitHub.")
-        }else dialog.setNegativeButton("Cancelar",null)
+            message(a,"Removed from device.")
+        }else dialog.setNegativeButton("Cancel",null)
         dialog.show()
     }
     fun preview(a:Activity,report:PublicLab?=null,review:String=""){
-        if(busy.get()){message(a,"Envío en curso.");return}
+        if(busy.get()){message(a,"Upload running.");return}
         val data=report?:runCatching{PublicLab.from(JSONObject(Lab.file(a).readText()))}.getOrElse{
-            message(a,"No se puede publicar este informe. Puedes guardar el JSON local.");return
+            message(a,"Cannot publish. Save locally instead.");return
         }
         val direct=prefs(a).contains("data")
         val parts=Parts85.split(data.body)
         var page=0
         val withAnswers=android.widget.CheckBox(a).apply{
-            text="Incluir respuestas de matemáticas para revisión"
+            text="Include math responses"
             isChecked=review.isNotBlank()
         }
         fun selected()=if(withAnswers.isChecked&&review.isNotBlank())
@@ -97,48 +97,48 @@ internal object LabShare {
             setPadding(pad,pad,pad,pad)
         }
         column.addView(android.widget.TextView(a).apply{
-            text="La publicación será pública en $repo con tu usuario de GitHub. No incluye conversaciones privadas ni preferencias.\n"
+            text="This public GitHub issue will be posted under your account in $repo. No private chat or preferences.\n"
         })
         if(review.isNotBlank())column.addView(withAnswers)
         val preview=android.widget.TextView(a).apply{text=if(parts.size>1)parts.first() else selected().body;setTextIsSelectable(true)}
         if(parts.size>1){
             preview.text=parts.first()
-            val label=android.widget.TextView(a).apply{text="Parte 1 de "+parts.size+" · Se publicarán todas como incidencia y comentarios."}
+            val label=android.widget.TextView(a).apply{text="Part 1 of "+parts.size+" · Se publicarán todas como incidencia y comentarios."}
             column.addView(label)
             column.addView(android.widget.Button(a).apply{
-                text="Siguiente parte"
+                text="Next part"
                 setOnClickListener{
                     page=(page+1)%parts.size
-                    label.text="Parte "+(page+1)+" de "+parts.size
+                    label.text="Part "+(page+1)+" de "+parts.size
                     preview.text=parts[page]
                 }
             })
         }
         column.addView(preview)
         withAnswers.setOnCheckedChangeListener{_,_->preview.text=selected().body}
-        val dialog=AlertDialog.Builder(a).setTitle("Informe público · GitHub")
+        val dialog=AlertDialog.Builder(a).setTitle("Public report · GitHub")
             .setView(android.widget.ScrollView(a).apply{addView(column)})
-            .setNegativeButton("Cancelar",null)
-            .setPositiveButton(if(direct)"Publicar" else "Abrir en GitHub"){_,_->
+            .setNegativeButton("Cancel",null)
+            .setPositiveButton(if(direct)"Publish" else "Open GitHub"){_,_->
                 if(direct)send(a,selected()) else draft(a,selected())
             }
-        if(direct)dialog.setNeutralButton("Usar navegador"){_,_->draft(a,selected())}
-        else dialog.setNeutralButton("Configurar"){_,_->configure(a)}
+        if(direct)dialog.setNeutralButton("Use browser"){_,_->draft(a,selected())}
+        else dialog.setNeutralButton("Configure"){_,_->configure(a)}
         dialog.show()
     }
     private fun draft(a:Activity,data:PublicLab){
-        if(data.body.length>7800){message(a,"Configura el envío directo para informes largos.");return}
+        if(data.body.length>7800){message(a,"Configure direct upload for long reports.");return}
         val url=Uri.parse("https://github.com/$repo/issues/new").buildUpon()
             .appendQueryParameter("title",data.title).appendQueryParameter("body",data.body).build().toString()
         if(url.length>7800){
-            message(a,"El informe es demasiado largo para el navegador. Usa el envío directo o guarda el JSON.")
+            message(a,"Report too large. Connect GitHub or save locally.")
             return
         }
         browser(a,url)
     }
     private fun send(a:Activity,data:PublicLab){
         if(!busy.compareAndSet(false,true))return
-        message(a,"Enviando el informe. Mantén abierta la aplicación.")
+        message(a,"Uploading. Keep Digi open.")
         val c=a.applicationContext
         Thread{
             val result=runCatching{
@@ -176,17 +176,17 @@ internal object LabShare {
             busy.set(false)
             a.runOnUiThread{
                 if(a.isDestroyed||a.isFinishing)return@runOnUiThread
-                if(result>0)AlertDialog.Builder(a).setTitle("Publicado en GitHub · #$result")
-                    .setMessage("Ya puedes consultar el informe en el repositorio.")
-                    .setPositiveButton("Ver informe"){_,_->browser(a,"https://github.com/$repo/issues/$result")}
-                    .setNegativeButton("Cerrar",null).show()
+                if(result>0)AlertDialog.Builder(a).setTitle("Published on GitHub")
+                    .setMessage("Report available")
+                    .setPositiveButton("View report"){_,_->browser(a,"https://github.com/$repo/issues/$result")}
+                    .setNegativeButton("Close",null).show()
                 else message(a,when(result){
                     -401->"401 · GitHub rechazó la llave. Revisa si está completa y vigente."
                     -403->"403 · Revisa Issues → Read and write o espera si GitHub limitó los envíos."
                     -404->"404 · Comprueba que la llave tenga acceso a Alazar-pi/Digi_pomodoro."
                     -410->"410 · Las incidencias están desactivadas."
                     -422->"422 · GitHub rechazó el informe. Guarda una copia local."
-                    else->"Envío incompleto. Revisa GitHub y vuelve a exportar para continuar."
+                    else->"Upload incomplete. Check the token and Issues write permission. Retry to continue."
                 })
             }
         }.start()

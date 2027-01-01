@@ -30,7 +30,7 @@ internal object TransferRules {
             while(active()){
                 val n=source.read(buf)
                 if(n<0||!active())break
-                check(count+n<=total){"Archivo inesperado"}
+                check(count+n<=total){"Unexpected file"}
                 dst.write(buf,0,n);count+=n
                 progress(count)
             }
@@ -75,7 +75,7 @@ internal object LibraryModels {
     fun Transfer.installed(c:Context)=selected(c)&&externalModel(c)?.length()==size
     fun Transfer.bytes(c:Context)=if(installed(c))size else file(c)?.length()?:0L
     fun Transfer.note(c:Context,s:String){prefs(c).edit().putString(key+".state",s).apply()}
-    fun Transfer.state(c:Context)=prefs(c).getString(key+".state",null)?:"Sin instalar"
+    fun Transfer.state(c:Context)=prefs(c).getString(key+".state",null)?:"Not installed"
     fun Transfer.schedule(c:Context){
         if(id(c)>0||installed(c))return
         val js=c.getSystemService(JobScheduler::class.java)
@@ -86,11 +86,11 @@ internal object LibraryModels {
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build())
             else b.setRequiredNetworkType(JobInfo.NETWORK_TYPE_NOT_ROAMING)
         }else b.setMinimumLatency(1L)
-        prefs(c).edit().putBoolean(key,true).putString(key+".state",if(wifi(c))"En cola · Wi-Fi" else "En cola").commit()
+        prefs(c).edit().putBoolean(key,true).putString(key+".state",if(wifi(c))"Queued · Wi-Fi" else "Queued").commit()
         try{check(js.schedule(b.build())==JobScheduler.RESULT_SUCCESS)}
-        catch(e:Exception){pause(c,"No se pudo programar · reintenta")}
+        catch(e:Exception){pause(c,"Could not schedule. Retry.")}
     }
-    fun Transfer.pause(c:Context,reason:String="En pausa"){
+    fun Transfer.pause(c:Context,reason:String="Paused"){
         prefs(c).edit().putBoolean(key,false).putString(key+".state",reason).commit()
         c.getSystemService(JobScheduler::class.java).cancel(jobId())
         c.getSystemService(NotificationManager::class.java).cancel(jobId())
@@ -112,7 +112,7 @@ class ModelJob:JobService(){
             val nm=getSystemService(NotificationManager::class.java)
             if(!nm.areNotificationsEnabled())return
             val channel="digi_models"
-            nm.createNotificationChannel(NotificationChannel(channel,"Modelos de Digi",NotificationManager.IMPORTANCE_LOW))
+            nm.createNotificationChannel(NotificationChannel(channel,"Digi models",NotificationManager.IMPORTANCE_LOW))
             val id=with(LibraryModels){t.jobId()}
             val intent=Intent(this,PhoneActivity::class.java).putExtra("panel",2)
             val builder=Notification.Builder(this,channel).setSmallIcon(R.drawable.ic_digi_notification)
@@ -134,14 +134,14 @@ class ModelJob:JobService(){
             val c=this@ModelJob
             fun active()=!session.stopped && jobs[p.jobId]===session && t.running(c)
             var retry=false
-            var result="Verificado"
+            var result="Verified"
             try{
                 synchronized(t.key.intern()){
                     if(active())transfer(t,p){active()}
                 }
             }catch(e:IOException){
-                retry=true;result="Interrupción · reintento automático"
-            }catch(e:Exception){result=e.message?.take(100)?:"Error de descarga"}
+                retry=true;result="Interrupted · retrying"
+            }catch(e:Exception){result=e.message?.take(100)?:"Download failed"}
             main.post{
                 if(jobs.remove(p.jobId,session)&&!session.stopped&&prefs(c).getBoolean(t.key,false)){
                     t.note(c,result);notice(t,result)
@@ -155,18 +155,18 @@ class ModelJob:JobService(){
     override fun onStopJob(p:JobParameters):Boolean=with(LibraryModels){
         jobs.remove(p.jobId)?.stopped=true
         val t=all.firstOrNull{it.jobId()==p.jobId}?:return false
-        if(t.running(this@ModelJob)){t.note(this@ModelJob,"En espera · Android reanudará");notice(t,"En espera · Android reanudará")}
+        if(t.running(this@ModelJob)){t.note(this@ModelJob,"Waiting for Android");notice(t,"Waiting for Android")}
         t.running(this@ModelJob)
     }
     private fun transfer(t:Transfer,p:JobParameters,active:()->Boolean)=with(LibraryModels){
         val c=this@ModelJob
-        val final=requireNotNull(t.externalModel(c)){"Almacenamiento no disponible"}
+        val final=requireNotNull(t.externalModel(c)){"Storage unavailable"}
         val part=requireNotNull(t.file(c))
         val candidate=if(final.length()==t.size && !part.exists())final else part
         val start=candidate.length()
-        check(start<=t.size){"Tamaño incorrecto · descarta el parcial"}
+        check(start<=t.size){"Incorrect size. Discard partial download."}
         if(start<t.size){
-            check(final.parentFile!!.usableSpace>=t.size-start+50_000_000){"Espacio insuficiente"}
+            check(final.parentFile!!.usableSpace>=t.size-start+50_000_000){"Not enough space"}
             val net=p.network?:throw IOException()
             if(wifi(c)&&getSystemService(ConnectivityManager::class.java).getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)!=true)throw IOException()
             val conn=net.openConnection(URL(t.url)) as HttpURLConnection
@@ -177,10 +177,10 @@ class ModelJob:JobService(){
                 val code=conn.responseCode
                 if(code>=500||code==429||code==408)throw IOException()
                 check(TransferRules.accepts(code,conn.getHeaderField("Content-Range"),start,t.size)){
-                    if(start>0)"No se pudo reanudar ($code) · parcial guardado" else "Servidor no disponible ($code)"
+                    if(start>0)"Could not resume" else "Server unavailable"
                 }
                 var count=start;var last=start;var at=SystemClock.elapsedRealtime()
-                t.note(c,"Descargando")
+                t.note(c,"Downloading")
                 conn.inputStream.use{src->
                     TransferRules.append(part,src,t.size,active){written->
                         count=written
@@ -199,7 +199,7 @@ class ModelJob:JobService(){
         }
         if(!active())return@with
         if(candidate.length()!=t.size)throw IOException()
-        t.note(c,"Verificando SHA-256");notice(t,"Verificando SHA-256",t.size)
+        t.note(c,"Verifying SHA-256");notice(t,"Verifying SHA-256",t.size)
         val hash=MessageDigest.getInstance("SHA-256")
         candidate.inputStream().use{src->
             val buf=ByteArray(1048576)
@@ -208,7 +208,7 @@ class ModelJob:JobService(){
         if(!active())return@with
         if(hash.digest().joinToString(""){"%02x".format(it.toInt() and 255)}!=t.HASH){
             if(candidate==final&&!part.exists())android.system.Os.rename(final.path,part.path)
-            error("Archivo no válido · descarta y reintenta")
+            error("Invalid file. Discard and retry.")
         }
         if(candidate==part)android.system.Os.rename(part.path,final.path)
         t.activate(c)

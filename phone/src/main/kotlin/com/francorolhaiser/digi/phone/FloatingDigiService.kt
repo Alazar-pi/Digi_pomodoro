@@ -28,7 +28,7 @@ class FloatingDigiService:Service(){
         private const val CHANNEL="digi_floating"
         private const val ID=730
         @Volatile var running=false;private set
-        @Volatile internal var bodyState="Detenido";private set
+        @Volatile internal var bodyState="Stopped";private set
         @Volatile internal var foregroundApp:String?=null;private set
         @Volatile internal var lastInteraction:Long=0;private set
         @Volatile internal var lastDecision:Trace?=null;private set
@@ -97,13 +97,13 @@ class FloatingDigiService:Service(){
         if(intent?.action==STOP){stopSelf();return START_NOT_STICKY}
         if(running)return START_STICKY
         val nm=getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL,"Digi flotante",NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(CHANNEL,"Digi widget",NotificationManager.IMPORTANCE_LOW))
         val open=PendingIntent.getActivity(this,730,Intent(this,PhoneActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val stop=PendingIntent.getService(this,731,Intent(this,FloatingDigiService::class.java).setAction(STOP),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification=Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_digi_notification)
-            .setContentTitle("Digi está contigo").setContentText("Toca para abrir. Puedes detener a Digi aquí.")
+            .setContentTitle("Digi is here").setContentText("Tap to open. Hold the widget to change pose.")
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
-            .addAction(Notification.Action.Builder(null,"Detener Digi",stop).build()).build()
+            .addAction(Notification.Action.Builder(null,"Stop Digi",stop).build()).build()
         try{
             if(Build.VERSION.SDK_INT>=34)startForeground(ID,notification,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             else startForeground(ID,notification)
@@ -220,19 +220,19 @@ class FloatingDigiService:Service(){
                         greeting.update(!chat.open&&!touchActive&&!model.upset&&!model.walking&&now-lastInteraction>3000L,
                             p.x,p.y,p.width){pet?.performClick()}
                     }
-                    val title=DigiMemory.identity(this@FloatingDigiService).name+", "+(if(model.upset)bodyLabel(model.mood.name) else marker.title+". Activa para conversar.")
+                    val title=DigiMemory.identity(this@FloatingDigiService).name+", "+(if(model.upset)bodyLabel(model.mood.name) else marker.title+". Tap to chat.")
                     if(pet?.contentDescription!=title)pet?.contentDescription=title
                 }
                 show()
                 chat.expire()
                 val sleeping=LocalBrain.sleeping(this@FloatingDigiService)
                 if(!touchActive){
-                    if(model.reflectSleep(sleeping))core.finish(Outcome.CANCELLED,"Cambio de instinto")
+                    if(model.reflectSleep(sleeping))core.finish(Outcome.CANCELLED,"Need changed")
                 }
                 if(!touchActive&&!chat.open){
                     val wasWalking=model.walking
                     if(!sleeping||model.upset)model.step(dt,false,LocalBrain.instinct=="SOCIABILIDAD")
-                    if(wasWalking&&!model.walking){core.finish(Outcome.SUCCESS,"Movimiento terminado");saveBody()}
+                    if(wasWalking&&!model.walking){core.finish(Outcome.SUCCESS,"Finished moving");saveBody()}
                     if(!sleeping&&model.readyForDecision)decide(Event.READY)
                 }
                 bodyState=model.mood.name
@@ -248,7 +248,7 @@ class FloatingDigiService:Service(){
         if(attached)position()
     }
     override fun onDestroy(){
-        running=false;releaseWake();LocalBrain.stop();core.pause();bodyState="Detenido";foregroundApp=null;sampleGeneration++;handler.removeCallbacksAndMessages(null)
+        running=false;releaseWake();LocalBrain.stop();core.pause();bodyState="Stopped";foregroundApp=null;sampleGeneration++;handler.removeCallbacksAndMessages(null)
         saveAvoidance();hide();worker.shutdownNow();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy()
     }
     private inner class PetView(context:Context):View(context){
@@ -271,7 +271,7 @@ class FloatingDigiService:Service(){
         private fun breakFree(){
             resetTaps();chat.close()
             dragging=false;touchActive=false;detached=true;poseNoticeUntil=0L
-            core.finish(Outcome.CANCELLED,"Digi se soltó")
+            core.finish(Outcome.CANCELLED,"Digi broke free")
             model.escape();saveBody();invalidate()
             if(prefs().getBoolean("haptic",true))performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         }
@@ -297,12 +297,12 @@ class FloatingDigiService:Service(){
         private val finishTaps=Runnable{
             if(attached&&!touchActive&&!model.upset)when(taps.finish()){
                 TapSeries.Action.CHAT->performClick()
-                TapSeries.Action.PAT->singleTap.run()
+                TapSeries.Action.PAT->{com.francorolhaiser.digi.phone.brain.Usage.hit(this@FloatingDigiService,"Widget · pat");singleTap.run()}
                 else->Unit
             }
         }
         private var downAt=0L;private var moved=false;private var dragging=false
-        init{contentDescription="Digi flotante. Toca dos veces para conversar, una vez para mimarlo, arrastra para moverlo o mantén pulsado para sentarlo, acostarlo o dejarlo libre.";isClickable=true}
+        init{contentDescription="Double-tap to chat";isClickable=true}
         override fun onTouchEvent(e:MotionEvent):Boolean{
             if(e.actionMasked==MotionEvent.ACTION_DOWN){
                 if(model.upset){detached=true;return true}
@@ -327,10 +327,10 @@ class FloatingDigiService:Service(){
             }
             if(moved&&!dragging){
                 dragging=model.grab(held/1000f)
-                if(dragging)core.finish(Outcome.CANCELLED,"Desplazamiento manual")
+                if(dragging)core.finish(Outcome.CANCELLED,"Moved manually")
             }
             if(dragging){
-                if(track(e)){com.francorolhaiser.digi.phone.brain.Usage.hit(context,"Widget · agitar");breakFree();return true}
+                if(track(e)){com.francorolhaiser.digi.phone.brain.Usage.hit(context,"Widget · shake");breakFree();return true}
                 val b=bounds()
                 model.moveTo(initialX+dx/b.width().coerceAtLeast(1),initialY+dy/b.height().coerceAtLeast(1))
                 position();invalidate()
@@ -339,7 +339,7 @@ class FloatingDigiService:Service(){
                 touchActive=false;lastInteraction=SystemClock.elapsedRealtime()
                 when{
                     dragging->{
-                        com.francorolhaiser.digi.phone.brain.Usage.hit(context,"Widget · mover");dragging=false;model.recordDisplacement(initialX,initialY);saveAvoidance()
+                        com.francorolhaiser.digi.phone.brain.Usage.hit(context,"Widget · move");dragging=false;model.recordDisplacement(initialX,initialY);saveAvoidance()
                         if(prefs().getBoolean("dock",false))model.moveTo(if(model.x<.5f)0f else 1f,model.y)
                         model.release();saveBody()
                     }
@@ -357,7 +357,7 @@ class FloatingDigiService:Service(){
         }
         override fun performClick():Boolean{
             if(model.upset)return false
-            com.francorolhaiser.digi.phone.brain.Usage.hit(context,"Widget · abrir");greeting.close();resetTaps();super.performClick()
+            com.francorolhaiser.digi.phone.brain.Usage.hit(context,"Widget · open");greeting.close();resetTaps();super.performClick()
             params?.let{chat.show(it.x,it.y,it.width)}
             return true
         }

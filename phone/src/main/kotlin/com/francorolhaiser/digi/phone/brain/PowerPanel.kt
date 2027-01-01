@@ -19,19 +19,19 @@ internal class PowerPanel {
         val info=ActivityManager.MemoryInfo()
         c.getSystemService(ActivityManager::class.java).getMemoryInfo(info)
         val battery=c.registerReceiver(null,IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val temp=battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE,-1)?.takeIf{it>0}?.let{"${it/10.0} °C"}?:"s/d"
+        val temp=battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE,-1)?.takeIf{it>0}?.let{"${it/10.0} °C"}?:"n/a"
         val current=c.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
-        val amps=if(current==Int.MIN_VALUE)"s/d" else "${current/1000} mA"
+        val amps=if(current==Int.MIN_VALUE)"n/a" else "${current/1000} mA"
         val thermal=if(Build.VERSION.SDK_INT>=29)when(c.getSystemService(PowerManager::class.java).currentThermalStatus){
-            0->"normal";1->"leve";2->"moderado";else->"alto"
-        }else "s/d"
+            0->"normal";1->"light";2->"moderate";else->"high"
+        }else "n/a"
         val level=battery?.getIntExtra(BatteryManager.EXTRA_LEVEL,-1)?:-1
         val scale=battery?.getIntExtra(BatteryManager.EXTRA_SCALE,0)?:0
-        val charge=if(level>=0&&scale>0)"${level*100/scale} %" else "s/d"
-        return "Interfaz · CPU $percent · RAM ≈ ${Debug.getPss()/1024} MiB\n"+
-            (LocalBrain.lastWorker.ifEmpty{"Gemma · sin medición"}+"\n")+
-            "Teléfono · ${info.availMem/1048576} MiB disponibles\n"+
-            "Batería · $charge · $temp · $amps\nEstado térmico · $thermal"
+        val charge=if(level>=0&&scale>0)"${level*100/scale} %" else "n/a"
+        return "Interface · CPU $percent · RAM ≈ ${Debug.getPss()/1024} MiB\n"+
+            (LocalBrain.lastWorker.ifEmpty{"Gemma · no reading"}+"\n")+
+            "Phone · ${info.availMem/1048576} MiB available\n"+
+            "Battery · $charge · $temp · $amps\nThermal state · $thermal"
     }
 }
 

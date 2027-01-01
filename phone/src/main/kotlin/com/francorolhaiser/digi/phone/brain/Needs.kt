@@ -13,7 +13,7 @@ internal data class Needs(val social:Int,val exploration:Int,val rest:Int){
             return Needs(elapsed(contact,60),50,
                 if(sleeping)0 else if(quiet)100 else maxOf(elapsed(rested,480),(turns.coerceIn(0,24)*100)/24))
         }
-        val greetings=listOf("Hola, ¿cómo estás?", "¿Qué estás haciendo?", "¿Tienes un minuto para hablar?", "¿Cómo va tu día?", "¿Me cuentas algo de hoy?")
+        val greetings=listOf("Hey, how are you?","What are you up to?","Got a minute to talk?","How is your day going?","Tell me something about today?")
         fun greeting(index:Int)=greetings[Math.floorMod(index,greetings.size)]
     }
 }
@@ -62,7 +62,7 @@ internal object Dialogue {
         .replace(Regex("\\p{M}+"),"").replace(Regex("[^a-z0-9]+")," ").trim()
     private val hello=Regex("(?:hola+|holi|buenas|buenos dias|buenas tardes|buenas noches|hey|hello|hi|saludos|buen dia)(?: de nuevo)?")
     private fun question(text:String)=words(text).replaceFirst(Regex("^(?:hola+|buenas|hey) "),"")
-    fun identity(text:String)=question(text) in setOf("como te llamas","como te llamas vos","cual es tu nombre","tu nombre","quien sos","quien eres","quien sos vos","como te llamabas")
+    fun identity(text:String)=question(text) in setOf("what is your name","what s your name","who are you","como te llamas","como te llamas vos","cual es tu nombre","tu nombre","quien sos","quien eres","quien sos vos","como te llamabas")
     fun topic(text:String)=question(text) in setOf("de que te gustaria hablar","de que quieres hablar","de que queres hablar","de que hablamos")
     fun reject(message:String,answer:String):Boolean{
         val output=words(answer)
@@ -72,8 +72,8 @@ internal object Dialogue {
     fun clean(text:String)=text.split(Regex("\\n| · ")).filterNot{
         it.contains(": ")&&it.substringBefore(": ")!="Tú"&&hello.matches(words(it.substringAfter(": ")))
     }.joinToString("\n")
-    fun fallback(message:String)=if(topic(message)) "Me gustaría hablar de lo que te da curiosidad. ¿Qué fue lo último que te sorprendió?"
-        else "No entendí bien tu mensaje. ¿Puedes explicármelo de otra forma?"
+    fun fallback(message:String)=if(topic(message)) "What was the last thing that surprised you?"
+        else "I missed that. Could you put it another way?"
 }
 
 internal object MindChecks{

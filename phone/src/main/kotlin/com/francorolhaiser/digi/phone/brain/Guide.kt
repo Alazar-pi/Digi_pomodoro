@@ -37,6 +37,7 @@ internal object Guide {
         "write" to "documentos/escribir/guardar",
         "append" to "documentos/escribir/añadir"
     )
+    val descriptions=mapOf("dimensions" to "Widget size","body" to "Posture","state" to "Current needs","device" to "Phone and battery","storage" to "Model file location","model" to "Active language model","memory" to "Saved memories","diary" to "Recent events","skills" to "Learned skills","tools" to "Available actions","help" to "Command guide","sprites" to "Appearance")
     val readOnly=setOf("dimensions","body","state","device","storage","model","memory","diary","skills","tools","help","sprites")
     private val roots=mapOf("cuerpo" to "apariencia y movimiento","mente" to "modelo, recuerdos y habilidades",
         "interfaz" to "entorno, sonido, vibración y deshacer","instintos" to "estado, sueño y silencio","documentos" to "mis notas")
@@ -73,8 +74,44 @@ internal object Guide {
             norm(it.substringBefore('.')) !in setOf("identity","identidad","laboratorio","workspace","workplace","experimentos","lab","brain","guia","digi")}){"Ruta fuera de mis documentos"}
         return s
     }
-    fun steps(text:String)=text.split(Regex("""(?i)\s*(?:;|,?\s+y\s+(?:(?:luego|después|despues)\s+)?(?=consulta|dime|qué |que |cuánto|cuanto|cómo |como |muevete|muévete|movete|agranda|achica|hazte|ve a dormir|duerme|descansa|despierta|activa|desactiva|no me molestes|crea|guarda|lee |borra|muestra|oculta))\s*"""))
+    fun steps(text:String)=text.split(Regex("""(?i)\s*(?:;|,?\s+(?:and then|then|and)\s+(?=move|go |sleep|show|what |how |turn |make |read |list |save |tell |open |hide )|,?\s+y\s+(?:(?:luego|después|despues)\s+)?(?=consulta|dime|qué |que |cuánto|cuanto|cómo |como |muevete|muévete|movete|agranda|achica|hazte|ve a dormir|duerme|descansa|despierta|activa|desactiva|no me molestes|crea|guarda|lee |borra|muestra|oculta))\s*"""))
     fun parse(raw:String):Action?{
+        val english=raw.trim().trimEnd('?','!','.').replace(Regex("(?i)^(?:please |can you |could you )"),"")
+        val en=norm(english)
+        when(en){
+            "sleep","go to sleep","rest"->return Action("sleep")
+            "wake up"->return Action("wake")
+            "undo","undo last change"->return Action("undo")
+            "list notes","list documents"->return Action("list")
+            "save that","write that down"->return Action("remember")
+            "resume greetings"->return Action("quiet","0")
+            "get bigger","grow","make yourself bigger","make your widget bigger"->return Action("size","+")
+            "get smaller","shrink","make yourself smaller","make your widget smaller"->return Action("size","-")
+            "what do you need","how do you feel","show your needs","what do you need most"->return Action("state")
+            "where are you stored","where are you saved"->return Action("storage")
+            "what can you do","list tools"->return Action("tools")
+            "what do you remember about me","what do you know about me"->return Action("memory","mi")
+            "what did you do","show diary"->return Action("diary")
+            "what model do you use"->return Action("model")
+            "help","show commands"->return Action("help")
+        }
+        Regex("""move (?:to the )?(left|right|center)""").matchEntire(en)?.let{return Action("move",it.groupValues[1])}
+        Regex("""(?:mute|pause greetings)(?: for)? (\d+) (minutes?|hours?)""").matchEntire(en)?.let{return Action("quiet",((it.groupValues[1].toLongOrNull()?.coerceIn(0,525601)?:525601)*(if("hour" in en)60 else 1)).toString())}
+        Regex("""(?:turn )?(on|off|enable|disable) (sound|vibration|signals|animations)""").matchEntire(en)?.let{
+            return Action(when(val key=it.groupValues[2]){"vibration"->"haptic";"animations"->"animation";else->key},(it.groupValues[1] in listOf("on","enable")).toString())
+        }
+        Regex("""(?i)^(create|write|save|read|open|append|find|delete|move) (?:a |the )?(folder|note|document) (.+)$""",RegexOption.DOT_MATCHES_ALL).matchEntire(raw.trim().removePrefix("Please ").removePrefix("please "))?.let{
+            val (verb,type,tail)=it.destructured
+            val path=tail.substringBefore(':').trim()
+            val value=tail.substringAfter(':',"").trim()
+            return when(verb.lowercase()){
+                "open","read"->Action("read",path)
+                "move"->Action("moveDoc",path.substringBefore(" to "),path.substringAfter(" to ",""))
+                "append"->Action("append",path,value)
+                "delete","find"->Action(verb.lowercase(),path)
+                else->if(type.lowercase()=="folder")Action("mkdir",path) else Action("write",path,value)
+            }
+        }
         val original=raw.trim().trimEnd('?','!').replace(Regex("""(?i)^(?:¿|¡)?(?:(?:digi|roko)[, ]+)?(?:(?:por favor|puedes|podés|podrías)[, ]+)?"""),"")
         val s=norm(original).removeSuffix(" por favor").replace("el tamano de tu widget","tu tamano").replace("el tamano del widget","tu tamano")
         fun has(pattern:String)=Regex(pattern).containsMatchIn(s)

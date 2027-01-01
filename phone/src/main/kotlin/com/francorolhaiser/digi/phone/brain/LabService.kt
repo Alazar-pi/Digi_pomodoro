@@ -13,7 +13,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 internal object Lab {
     @Volatile var keepScreen=false
-    @Volatile var total=Trials.total
+    @Volatile var module=0
+    @Volatile var total=5
     val running=AtomicBoolean(false)
     @Volatile var cancel=false
     @Volatile var label=""
@@ -35,19 +36,19 @@ class LabService:Service(){
     override fun onBind(intent:Intent?)=null
     private fun note():Notification{
         val flags=PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        val open=PendingIntent.getActivity(this,741,Intent(this,PhoneActivity::class.java),flags)
+        val open=PendingIntent.getActivity(this,741,Intent(this,PhoneActivity::class.java).putExtra("panel",4),flags)
         val stop=PendingIntent.getService(this,742,Intent(this,LabService::class.java).setAction("cancel"),flags)
         return Notification.Builder(this,"lab").setSmallIcon(R.drawable.ic_digi_notification)
-            .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open).setContentTitle("Laboratorio · ${Lab.count}/${Lab.total}")
-            .setContentText(Lab.label).setProgress(Lab.total,Lab.count,false).addAction(0,"Cancelar",stop).build()
+            .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open).setContentTitle("Lab · ${Lab.count}/${Lab.total}")
+            .setContentText(Lab.label).setProgress(Lab.total,Lab.count,false).addAction(0,"Cancel",stop).build()
     }
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
         if(intent?.action=="cancel"){Lab.cancel=true;if(owner)LocalBrain.cancel();if(!owner)stopSelf();return START_NOT_STICKY}
         if(!Lab.running.compareAndSet(false,true))return START_NOT_STICKY
-        owner=true;Lab.total=Matrix.plan.size;Lab.cancel=false;Lab.count=0;Lab.label="Preparando el modelo"
+        owner=true;Lab.module=(intent?.getIntExtra("module",0)?:0).coerceIn(0,2);Lab.total=Run85.total(Lab.module);Lab.cancel=false;Lab.count=0;Lab.label="Preparing model"
         val nm=getSystemService(NotificationManager::class.java)
         try{
-            nm.createNotificationChannel(NotificationChannel("lab","Laboratorio cognitivo",NotificationManager.IMPORTANCE_LOW))
+            nm.createNotificationChannel(NotificationChannel("lab","Laboratory",NotificationManager.IMPORTANCE_LOW))
             startForeground(742,note())
             lock=getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Digi:Lab").apply{acquire(14400000L)}
             var last=0L
@@ -57,10 +58,10 @@ class LabService:Service(){
                 if(SystemClock.elapsedRealtime()-last>=1500){last=SystemClock.elapsedRealtime();runCatching{nm.notify(742,note())}}
             },{err->
                     Usage.hit(applicationContext,when{err!=null->"Laboratorio con error";Lab.cancel->"Laboratorio cancelado";Run85.current(applicationContext)?.optString("state")=="complete"->"Laboratorio terminado";else->"Laboratorio parcial"})
-                    if(err!=null)Lab.label="Evaluación detenida · "+err
+                    if(err!=null)Lab.label="Stopped · "+err
                     stopSelf()
-                })){Lab.label="Modelo ausente u ocupado";stopSelf()}
-        }catch(e:Exception){Lab.label="No se pudo iniciar · "+e.javaClass.simpleName;stopSelf()}
+                })){Lab.label="Model missing or busy";stopSelf()}
+        }catch(e:Exception){Lab.label="Could not start · "+e.javaClass.simpleName;stopSelf()}
         return START_NOT_STICKY
     }
     override fun onDestroy(){
